@@ -1,4 +1,4 @@
-# Working on Pump Dump
+# Working on Pump & Dump
 
 ## Start with the goal
 

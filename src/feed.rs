@@ -21,6 +21,7 @@ pub struct Order {
 #[derive(Default)]
 pub struct Feed {
     pub active: bool,
+    pub dirty: bool,
     pub rate_failed: bool,
     pub quote_failed: bool,
     pub list_failed: bool,
@@ -31,6 +32,7 @@ pub struct Feed {
     pub history: BTreeMap<String, VecDeque<f64>>,
     pub stamps: BTreeMap<String, u64>,
     pub rate: f64,
+    pub rates: VecDeque<f64>,
     pub rate_at: u64,
     pub list_at: u64,
     pub retry_at: u64,
@@ -58,6 +60,7 @@ impl Feed {
             self.icons.clear();
             self.stamps.clear();
             self.rate = 0.;
+            self.rates.clear();
             self.rate_at = 0;
             self.list_at = 0;
             self.retry_at = 0;
@@ -151,6 +154,7 @@ async fn images(app: &Shared, m: &Market, generation: u64) {
         );
         if f.wanted.contains(&id) {
             f.icons.insert(id, pixels);
+            f.dirty = true;
         }
     }
 }
@@ -207,6 +211,7 @@ async fn quotes(app: &Shared, m: &Market, generation: u64) {
                 return;
             }
             let end = now();
+            f.dirty = true;
             diag!(
                 "feed kind={} ms={} ok={} rows={} tracked={}",
                 if fill {
@@ -246,6 +251,10 @@ async fn quotes(app: &Shared, m: &Market, generation: u64) {
                 f.rate_failed = !(rate.is_finite() && rate > 0.);
                 if !f.rate_failed {
                     f.rate = rate;
+                    f.rates.push_back(rate);
+                    if f.rates.len() > 60 {
+                        f.rates.pop_front();
+                    }
                     f.rate_at = end;
                 }
                 fx_at = end + if f.rate_failed { 15000 } else { 60000 };

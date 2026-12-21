@@ -1,4 +1,4 @@
-// Standalone black-box driver; links no Pump Dump code.
+// Standalone black-box driver; links no Pump & Dump code.
 use std::{
     ffi::CStr,
     mem::transmute,
@@ -35,7 +35,7 @@ extern "C" fn unreg(_: usize, _: u64) -> i32 {
     0
 }
 unsafe extern "C" fn add(_: usize, _: *const u8, label: *const i8, key: u64, id: *mut u32) -> i32 {
-    assert_eq!(CStr::from_ptr(label).to_bytes(), b"Pump Dump");
+    assert_eq!(CStr::from_ptr(label).to_bytes(), b"Pump & Dump");
     assert_eq!(key, 88);
     *id = 67;
     7

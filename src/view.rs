@@ -29,6 +29,13 @@ fn short_num(value: f64) -> String {
     }
 }
 
+fn tone(value: f64) -> u32 {
+    if value < 0. {
+        RED
+    } else {
+        MINT
+    }
+}
 fn color(rgb: u32) -> u32 {
     0xff000000 | rgb
 }
@@ -206,11 +213,14 @@ impl View {
         self.fill(21., 642., 318., 64., 32., 0x303034);
         self.fill(22., 643., 316., 62., 31., 0x141416);
         let graphics = self.graphics;
-        for (i, label) in ["Coins", "Portfolio", "Profile"].into_iter().enumerate() {
-            let x = 80. + i as f32 * 100.;
+        for (i, label) in ["Coins", "Portfolio", "Profile", "Wallet"]
+            .into_iter()
+            .enumerate()
+        {
+            let x = 63. + i as f32 * 78.;
             let on = i == tab;
             if on {
-                self.fill(x - 45., 647., 90., 54., 27., 0x343538);
+                self.ring(x - 38., 647., 76., 54., 27., 0x252b28, MINT);
             }
             let fg = if on { WHITE } else { 0xb1b1b8 };
             let mut pen = null_mut();
@@ -231,6 +241,11 @@ impl View {
                         GdipRestoreGraphics(graphics, state);
                     }
                     1 => {
+                        for (n, h) in [9., 15., 20.].into_iter().enumerate() {
+                            self.fill(x - 10. + n as f32 * 8., 674. - h, 5., h, 2., fg);
+                        }
+                    }
+                    3 => {
                         GdipDrawRectangle(graphics, pen, x - 10., 656., 20., 16.);
                         self.fill(x + 2., 661., 10., 7., 3., fg);
                         self.fill(x + 4., 663., 3., 3., 1., BLACK);
@@ -313,142 +328,315 @@ impl View {
     }
 
     fn profile(&self, app: &App) {
+        let w = &app.wallet;
+        self.label("Profile", 16., 69., 180., 28., WHITE, true, 0);
+        self.label(
+            format!("{} open", w.positions.len()),
+            190.,
+            81.,
+            150.,
+            15.,
+            MUTED,
+            true,
+            2,
+        );
+        self.fill(15., 125., 330., 96., 20., PANEL);
+        self.label("Realized P&L", 29., 135., 210., 15., MUTED, true, 0);
+        self.label(
+            format!("{:+.5} SOL", w.realized_sol),
+            27.,
+            160.,
+            300.,
+            28.,
+            tone(w.realized_sol),
+            true,
+            0,
+        );
+        if app.profile_row == 0 {
+            self.ring(12., 234., 336., 52., 17., BLACK, MINT);
+        }
+        for (i, title) in ["Trade history", "Quick orders"].into_iter().enumerate() {
+            let active = app.presets == (i == 1);
+            let x = 18. + 162. * i as f32;
+            self.label(
+                title,
+                x,
+                245.,
+                162.,
+                16.,
+                if active { WHITE } else { MUTED },
+                true,
+                1,
+            );
+            if active {
+                self.fill(x + 46., 275., 70., 3., 1., MINT);
+            }
+        }
+        if app.presets {
+            self.setting(
+                309.,
+                "Buy amount",
+                format!("{:.2} SOL", app.amount()),
+                app.profile_row == 1,
+            );
+            self.setting(
+                382.,
+                "Sell portion",
+                format!("{}%", App::PERCENTS[app.ask]),
+                app.profile_row == 2,
+            );
+            self.label(
+                "Applies to every coin",
+                20.,
+                471.,
+                320.,
+                16.,
+                WHITE,
+                true,
+                1,
+            );
+            self.label(
+                "Change size on the chart with ↑ ↓",
+                12.,
+                504.,
+                336.,
+                15.,
+                MUTED,
+                false,
+                1,
+            );
+            return;
+        }
+        if w.history.is_empty() {
+            self.label("No trades yet", 18., 383., 324., 22., WHITE, true, 1);
+            self.label(
+                "Filled orders will appear here.",
+                18.,
+                422.,
+                324.,
+                15.,
+                MUTED,
+                false,
+                1,
+            );
+            return;
+        }
+        let start = app.profile_row.saturating_sub(4);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        for (i, t) in w.history.iter().rev().enumerate().skip(start).take(4) {
+            let y = 294. + (i - start) as f32 * 74.;
+            if i + 1 == app.profile_row {
+                self.ring(11., y, 338., 69., 15., 0x101c19, MINT);
+            } else {
+                self.fill(18., y + 70., 324., 1., 0., 0x242528);
+            }
+            let (side, col, bg) = if t.buy {
+                ("BUY", MINT, 0x113525)
+            } else {
+                ("SELL", RED, 0x391820)
+            };
+            self.fill(21., y + 10., 49., 23., 7., bg);
+            self.label(side, 21., y + 11., 49., 12., col, true, 1);
+            self.label(&t.symbol, 76., y + 7., 114., 16., WHITE, true, 0);
+            self.label(
+                format!("{:.5} SOL", t.sol),
+                187.,
+                y + 7.,
+                149.,
+                16.,
+                WHITE,
+                true,
+                2,
+            );
+            let age = now.saturating_sub(t.time);
+            let ago = match age {
+                0..60 => "<1m".into(),
+                60..3600 => format!("{}m", age / 60),
+                3600..86400 => format!("{}h", age / 3600),
+                _ => format!("{}d", age / 86400),
+            };
+            self.label(
+                format!("{} ago  ·  {}", ago, short_num(t.units)),
+                21.,
+                y + 38.,
+                168.,
+                13.,
+                MUTED,
+                false,
+                0,
+            );
+            let (pnl, c) = if t.buy {
+                ("Entry".into(), MUTED)
+            } else {
+                (format!("{:+.5} SOL", t.pnl_sol), tone(t.pnl_sol))
+            };
+            self.label(pnl, 184., y + 36., 152., 15., c, true, 2);
+        }
+    }
+
+    fn setting(&self, y: f32, title: &str, value: String, selected: bool) {
+        if selected {
+            self.ring(15., y, 330., 56., 16., 0x101c19, MINT);
+        } else {
+            self.fill(15., y, 330., 56., 16., PANEL);
+        }
+        self.label(title, 30., y + 14., 134., 16., WHITE, true, 0);
+        self.label(
+            format!("{value}  ›"),
+            159.,
+            y + 13.,
+            170.,
+            17.,
+            MINT,
+            true,
+            2,
+        );
+    }
+
+    fn wallet(&self, app: &App) {
         let wallet = &app.wallet;
         let feed = &app.feed;
         let fresh = app.fresh();
-        self.label("Profile", 16., 65., 215., 29., WHITE, true, 0);
-        self.label("Local wallet", 197., 84., 144., 14., MUTED, false, 2);
-        self.fill(15., 129., 330., 116., 22., 0x10251f);
-        self.label("Cash balance", 31., 145., 151., 14., 0xa0c9b8, false, 0);
-        self.label("Solana", 181., 145., 148., 14., 0xa0c9b8, false, 2);
+        self.label("Wallet", 16., 69., 180., 28., WHITE, true, 0);
+        self.label("SOL / USD", 192., 82., 149., 14., MUTED, true, 2);
+        self.fill(15., 124., 330., 188., 22., 0x151723);
+        self.fill(29., 141., 40., 40., 20., BLACK);
+        for (i, c) in [0x55efba, 0x69c5ef, 0xa182ff].into_iter().enumerate() {
+            let y = 151. + i as f32 * 7.;
+            for j in 0..5 {
+                let d = if i == 1 { j } else { 4 - j };
+                self.fill(37. + d as f32, y + j as f32, 20., 1., 0., c);
+            }
+        }
+        self.label("Solana", 78., 145., 156., 19., WHITE, true, 0);
+        self.label(
+            if fresh {
+                format!("${:.2}", feed.rate)
+            } else {
+                "—".into()
+            },
+            25.,
+            183.,
+            178.,
+            32.,
+            MINT,
+            true,
+            0,
+        );
+        if fresh {
+            let rates = &feed.rates;
+            let first = rates.front().copied().unwrap_or(feed.rate);
+            let pct = 100. * (feed.rate / first - 1.);
+            let accent = tone(pct);
+            if rates.len() > 1 {
+                self.label(
+                    format!("{pct:+.2}%"),
+                    208.,
+                    144.,
+                    119.,
+                    16.,
+                    accent,
+                    true,
+                    2,
+                );
+                let low = rates.iter().copied().fold(f64::INFINITY, f64::min);
+                let high = rates.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                let mut pen = null_mut();
+                unsafe {
+                    GdipCreatePen1(color(accent), 2.5, UnitWorld, &mut pen);
+                    let xy = |i: usize| {
+                        (
+                            208. + 116. * i as f32 / (rates.len() - 1) as f32,
+                            if high > low {
+                                219. - 32. * ((rates[i] - low) / (high - low)) as f32
+                            } else {
+                                203.
+                            },
+                        )
+                    };
+                    for i in 1..rates.len() {
+                        let (x, y) = xy(i - 1);
+                        let (xx, yy) = xy(i);
+                        GdipDrawLine(self.graphics, pen, x, y, xx, yy);
+                    }
+                    GdipDeletePen(pen);
+                }
+            } else {
+                self.label("First quote", 193., 197., 135., 14., MUTED, false, 2);
+            }
+        }
+        self.fill(30., 236., 298., 1., 0., 0x303241);
+        self.label("Cash", 28., 245., 143., 13., MUTED, false, 0);
+        self.label("SOL balance", 171., 245., 157., 13., MUTED, false, 2);
         self.label(
             format!("${:.2}", wallet.usd),
-            29.,
-            172.,
-            153.,
-            22.,
+            27.,
+            264.,
+            147.,
+            20.,
             WHITE,
             true,
             0,
         );
         self.label(
             format!("{:.4} SOL", wallet.sol),
-            179.,
-            172.,
-            150.,
-            20.,
-            MINT,
+            168.,
+            264.,
+            161.,
+            19.,
+            WHITE,
             true,
             2,
         );
-        let rate = if fresh {
-            format!("1 SOL  =  ${:.2}", feed.rate)
-        } else if feed.rate_failed {
-            "SOL/USD offline".to_string()
+        self.setting(
+            329.,
+            "Direction",
+            if app.deposit {
+                "USD → SOL"
+            } else {
+                "SOL → USD"
+            }
+            .into(),
+            app.profile_row == 0,
+        );
+        self.setting(
+            396.,
+            "Use balance",
+            format!("{:.0}%", app.fraction() * 100.),
+            app.profile_row == 1,
+        );
+        let pay = if app.deposit {
+            format!("Pay ${:.2}", wallet.usd * app.fraction())
         } else {
-            "Updating SOL/USD…".to_string()
+            format!("Pay {:.4} SOL", wallet.sol * app.fraction())
         };
-        self.label(rate, 31., 210., 292., 13., MUTED, false, 0);
-        if app.profile_row == 0 {
-            self.ring(13., 266., 334., 55., 18., PANEL, MINT);
-        }
-        for (i, section) in ["SOL wallet", "Quick orders"].into_iter().enumerate() {
-            let offset = i as f32 * 162.;
-            let selected = app.presets == (i == 1);
-            self.label(
-                section,
-                19. + offset,
-                276.,
-                160.,
-                17.,
-                if selected { WHITE } else { MUTED },
-                true,
-                1,
-            );
-            if selected {
-                self.fill(50. + offset, 310., 96., 3., 1., MINT);
-            }
-        }
-        for i in 1..=2 {
-            let y = 284. + i as f32 * 63.;
-            if app.profile_row == i {
-                self.ring(15., y, 330., 56., 16., 0x101c19, MINT);
-            } else {
-                self.fill(15., y, 330., 56., 16., PANEL);
-            }
-            let (label, value) = match (app.presets, i) {
-                (true, 1) => ("Buy amount", format!("{:.2} SOL", app.amount())),
-                (true, _) => ("Sell portion", format!("{}%", App::PERCENTS[app.ask])),
-                (false, 1) => (
-                    "Direction",
-                    if app.deposit {
-                        "USD → SOL"
-                    } else {
-                        "SOL → USD"
-                    }
-                    .into(),
-                ),
-                (false, _) => ("Use balance", format!("{:.0}%", app.fraction() * 100.)),
-            };
-            self.label(label, 30., y + 14., 131., 16., WHITE, true, 0);
-            self.label(
-                format!("{value}  ›"),
-                159.,
-                y + 13.,
-                170.,
-                17.,
-                MINT,
-                true,
-                2,
-            );
+        self.label(pay, 15., 465., 330., 15., MUTED, true, 1);
+        if app.profile_row == 2 {
+            self.ring(12., 502., 336., 65., 21., BLACK, MINT);
         }
 
-        if app.presets {
-            self.label(
-                "Applied automatically to every coin.",
-                10.,
-                494.,
-                340.,
-                15.,
-                MUTED,
-                false,
-                1,
-            );
-            self.label(
-                "↑ ↓ on a chart also updates these sizes.",
-                10.,
-                520.,
-                340.,
-                14.,
-                MUTED,
-                false,
-                1,
-            );
+        self.fill(18., 508., 324., 53., 16., if fresh { MINT } else { PANEL });
+        let receive: String = if !fresh {
+            "Waiting for rate".into()
+        } else if app.deposit {
+            format!("Get {:.4} SOL", wallet.usd * app.fraction() / feed.rate)
         } else {
-            if app.profile_row == 3 {
-                self.ring(12., 502., 336., 65., 21., BLACK, MINT);
-            }
-            self.fill(18., 508., 324., 53., 16., if fresh { MINT } else { PANEL });
-            let receive: String = if !fresh {
-                "Waiting for rate".into()
-            } else if app.deposit {
-                format!("Get {:.4} SOL", wallet.usd * app.fraction() / feed.rate)
-            } else {
-                format!("Get ${:.2}", wallet.sol * app.fraction() * feed.rate)
-            };
-            self.label(
-                receive,
-                18.,
-                518.,
-                324.,
-                19.,
-                if fresh { BLACK } else { MUTED },
-                true,
-                1,
-            );
-        }
+            format!("Get ${:.2}", wallet.sol * app.fraction() * feed.rate)
+        };
+        self.label(
+            receive,
+            18.,
+            518.,
+            324.,
+            19.,
+            if fresh { BLACK } else { MUTED },
+            true,
+            1,
+        );
     }
-
     fn list(&self, app: &mut App, time: u64, visible: &mut BTreeSet<String>) {
         let portfolio = app.tab != 0;
         self.label(
@@ -494,7 +682,7 @@ impl View {
             if portfolio {
                 self.label("No positions yet", 20., 314., 320., 20., WHITE, true, 1);
                 self.label(
-                    "Get SOL in Profile, then open Coins",
+                    "Get SOL in Wallet, then open Coins",
                     10.,
                     353.,
                     340.,
@@ -626,7 +814,7 @@ impl View {
             format!("{}s ago", time.saturating_sub(stamp) / 1000)
         };
         self.label(age, 244., 157., 98., 14., MUTED, false, 2);
-        for y in (210..396).step_by(19) {
+        for y in (202..351).step_by(19) {
             for x in (20..345).step_by(16) {
                 self.fill(x as f32, y as f32, 2., 2., 1., 0x292b2e);
             }
@@ -644,9 +832,9 @@ impl View {
             };
             let py = |value| {
                 if high == low {
-                    301.
+                    269.
                 } else {
-                    (382. - 157. * (value - low) / (high - low)) as f32
+                    (342. - 133. * (value - low) / (high - low)) as f32
                 }
             };
             let dx = 312. / (quotes - 1) as f32;
@@ -670,7 +858,7 @@ impl View {
             self.label(
                 "Collecting live prices",
                 18.,
-                282.,
+                254.,
                 324.,
                 16.,
                 MUTED,
@@ -681,7 +869,7 @@ impl View {
         self.label(
             format!("Session   ·   {quotes} quotes"),
             16.,
-            399.,
+            357.,
             174.,
             13.,
             MUTED,
@@ -691,38 +879,95 @@ impl View {
         self.label(
             format!("Liq  ${}", short_num(coin.liquidity)),
             187.,
-            399.,
+            357.,
             155.,
             13.,
             MUTED,
             false,
             2,
         );
-        let held = app
-            .wallet
-            .positions
-            .get(&coin.mint)
-            .map_or(0., |position| position.units);
-        self.label(
-            format!("{:.4} SOL", app.wallet.sol),
-            16.,
-            433.,
-            156.,
-            16.,
-            WHITE,
-            true,
-            0,
-        );
-        self.label(
-            format!("{} {}", short_num(held), coin.symbol),
-            172.,
-            433.,
-            171.,
-            16.,
-            WHITE,
-            true,
-            2,
-        );
+        if let Some(pos) = app.wallet.positions.get(&coin.mint) {
+            self.fill(14., 390., 332., 94., 16., PANEL);
+            self.label("Open position", 24., 396., 162., 14., MINT, true, 0);
+            self.label("P&L", 194., 396., 140., 14., MUTED, true, 2);
+            let value = coin.price * pos.units;
+            let cost = pos.cost_sol * feed.rate;
+            let live = stamp != 0
+                && time.saturating_sub(stamp) <= 20_000
+                && !feed.quote_failed
+                && app.fresh()
+                && value > 0.
+                && cost > 0.;
+            self.label(
+                if value > 0. {
+                    format!("${}", short_num(value))
+                } else {
+                    "—".into()
+                },
+                23.,
+                418.,
+                151.,
+                21.,
+                WHITE,
+                true,
+                0,
+            );
+            self.label(
+                format!("{} {}", short_num(pos.units), coin.symbol),
+                24.,
+                452.,
+                181.,
+                14.,
+                MUTED,
+                false,
+                0,
+            );
+            if live {
+                let delta = value - cost;
+                let sign = if delta < 0. { "−" } else { "+" };
+                let color = tone(delta);
+                let amt = if delta.abs() < 0.01 {
+                    format!("{:.4}", delta.abs())
+                } else {
+                    short_num(delta.abs())
+                };
+                self.label(
+                    format!("{sign}${amt}"),
+                    175.,
+                    418.,
+                    159.,
+                    21.,
+                    color,
+                    true,
+                    2,
+                );
+                self.label(
+                    format!("{:+.2}%", 100. * delta / cost),
+                    204.,
+                    452.,
+                    130.,
+                    14.,
+                    color,
+                    true,
+                    2,
+                );
+            } else {
+                self.label("Last known", 183., 425., 150., 15., MUTED, true, 2);
+            }
+        } else {
+            self.label("Available", 19., 427., 145., 16., MUTED, true, 0);
+            self.label(
+                format!("{:.4} SOL", app.wallet.sol),
+                164.,
+                427.,
+                176.,
+                16.,
+                WHITE,
+                true,
+                2,
+            );
+        }
+
         for (i, (side, accent)) in [("Buy", MINT), ("Sell", RED)].into_iter().enumerate() {
             let x = 13. + i as f32 * 169.;
             let selected = app.buy == (i == 0);
@@ -780,13 +1025,21 @@ impl View {
         } else if feed.rate_failed {
             "SOL/USD offline · trades paused"
         } else if !app.detail && app.tab == 2 {
-            match app.profile_row {
-                0 => "Enter  ·  Switch section",
-                3 => "Enter  ·  Exchange",
-                _ => "Enter  ·  Change value",
+            if app.profile_row == 0 {
+                "Select  ·  Switch section"
+            } else if app.presets {
+                "Select  ·  Change value"
+            } else {
+                "↑ ↓   Trade history"
+            }
+        } else if !app.detail && app.tab == 3 {
+            if app.profile_row == 2 {
+                "Select  ·  Exchange"
+            } else {
+                "Select  ·  Change value"
             }
         } else if app.detail {
-            "↑ ↓  Size      ← →  Side      Enter  Trade"
+            "↑ ↓  Size      ← →  Side      Select  Trade"
         } else if feed.list_failed {
             "Market unavailable · retrying"
         } else if feed.list_at == 0 {
@@ -813,13 +1066,28 @@ impl View {
         let time = now();
         let mut visible = BTreeSet::new();
         self.image(crate::icon::pixels(), 64, 18., 19., 30., 0.);
-        self.label("Pump Dump", 55., 16., 171., 20., WHITE, true, 0);
-        self.label("PAPER", 246., 20., 100., 14., MINT, true, 2);
+        self.label("Pump & Dump", 55., 16., 171., 20., WHITE, true, 0);
+        if app.detail {
+            self.label(
+                format!("{:.4} SOL", app.wallet.sol),
+                203.,
+                20.,
+                143.,
+                14.,
+                MINT,
+                true,
+                2,
+            );
+        } else {
+            self.label("PAPER", 246., 20., 100., 14., MINT, true, 2);
+        }
         self.fill(18., 60., 324., 1., 0., 0x28282c);
         if app.detail {
             self.detail(app, time, &mut visible);
         } else if app.tab == 2 {
             self.profile(app);
+        } else if app.tab == 3 {
+            self.wallet(app);
         } else {
             self.list(app, time, &mut visible);
         }
@@ -914,7 +1182,7 @@ mod tests {
             app.feed.record(coin, time);
         }
 
-        let mut preview = RgbaImage::new(3 * WIDTH as u32, HEIGHT as u32);
+        let mut preview = RgbaImage::new(4 * WIDTH as u32, HEIGHT as u32);
         let mut capture = |index: u32, app: &mut App| {
             let pixels = draw(app);
             assert_eq!(pixels.len(), (WIDTH * HEIGHT * 4) as usize);
@@ -944,13 +1212,27 @@ mod tests {
             coin.price = 0.000134 * multiplier;
             app.feed.record(coin.clone(), time);
         }
+        for (buy, price) in [
+            (true, 0.000134),
+            (false, 0.00009),
+            (true, 0.00011),
+            (false, 0.00017),
+        ] {
+            assert!(app
+                .wallet
+                .trade(buy, &coin.mint, &coin.symbol, 0.25, price, 50000., 100.));
+        }
         capture(1, &mut app);
         assert_eq!(app.feed.wanted, [coin.mint].into());
 
         app.detail = false;
         app.tab = 2;
-        app.profile_row = 3;
+        app.profile_row = 1;
         capture(2, &mut app);
+        app.tab = 3;
+        app.profile_row = 2;
+        app.feed.rates = [98., 98.3, 98.1, 98.9, 99., 99.5, 99.2, 99.6, 100.].into();
+        capture(3, &mut app);
         assert!(app.feed.wanted.is_empty());
         unsafe { GdiplusShutdown(token) };
 

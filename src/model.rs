@@ -10,7 +10,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    VK_BACK, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP,
+    VK_DOWN, VK_LEFT, VK_R, VK_RETURN, VK_RIGHT, VK_UP,
 };
 
 #[derive(Clone, Debug, Serialize)]
@@ -21,8 +21,37 @@ pub struct Position {
     pub units: f64,
 }
 
+const HISTORY_LIMIT: usize = 500;
+
+#[derive(Clone, Debug, Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Trade {
+    pub symbol: String,
+    pub mint: String,
+    pub buy: bool,
+    pub units: f64,
+    pub sol: f64,
+    pub pnl_sol: f64,
+    pub time: u64,
+}
+
+impl Trade {
+    fn valid(&self) -> bool {
+        !self.symbol.is_empty()
+            && !self.mint.is_empty()
+            && positive(self.units)
+            && positive(self.sol)
+            && self.pnl_sol.is_finite()
+            && self.pnl_sol <= self.sol
+            && (!self.buy || self.pnl_sol == 0.0)
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Ledger {
+    pub history: Vec<Trade>,
+    #[serde(rename = "realizedSol")]
+    pub realized_sol: f64,
     pub positions: BTreeMap<String, Position>,
     pub sol: f64,
     pub usd: f64,
@@ -32,6 +61,8 @@ impl Default for Ledger {
     fn default() -> Self {
         Self {
             positions: BTreeMap::new(),
+            history: Vec::new(),
+            realized_sol: 0.0,
             sol: 0.0,
             usd: 1000.0,
         }
@@ -96,6 +127,15 @@ impl Ledger {
         true
     }
 
+    // Recorded on the candidate ledger, so a failed save discards the fill too.
+    fn record_fill(&mut self, trade: Trade) {
+        if self.history.len() == HISTORY_LIMIT {
+            self.history.remove(0);
+        }
+        self.realized_sol += trade.pnl_sol;
+        self.history.push(trade);
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn trade(
         &mut self,
@@ -116,6 +156,10 @@ impl Ledger {
             return false;
         }
 
+        let time = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
         // Quoted liquidity is the combined value of both sides of the pool.
         let reserve_usd = liquidity_usd / 2.0;
         if buy {
@@ -148,6 +192,15 @@ impl Ledger {
             }
 
             self.sol -= spent;
+            self.record_fill(Trade {
+                symbol: symbol.to_owned(),
+                mint: mint.to_owned(),
+                buy,
+                units: received,
+                sol: spent,
+                pnl_sol: 0.0,
+                time,
+            });
             return true;
         }
 
@@ -161,14 +214,30 @@ impl Ledger {
             return false;
         }
 
+        // Allocate the weighted average entry cost in proportion to units sold.
+        let remaining_cost = position.cost_sol * (remaining / position.units);
+        let pnl_sol = received - (position.cost_sol - remaining_cost);
+        if !(self.realized_sol + pnl_sol).is_finite() {
+            return false;
+        }
+        let symbol = position.symbol.clone();
         if remaining == 0.0 {
             self.positions.remove(mint);
         } else {
-            position.cost_sol *= remaining / position.units;
+            position.cost_sol = remaining_cost;
             position.units = remaining;
         }
 
         self.sol += received;
+        self.record_fill(Trade {
+            symbol,
+            mint: mint.to_owned(),
+            buy,
+            units,
+            sol: received,
+            pnl_sol,
+            time,
+        });
         true
     }
 
@@ -195,7 +264,24 @@ impl Ledger {
             );
         }
 
+        let (history, realized_sol) = match (data.get("history"), data.get("realizedSol")) {
+            (None, None) => (Vec::new(), 0.0),
+            (Some(rows), Some(total)) => {
+                let total = total.as_f64()?;
+                if !total.is_finite() || rows.as_array()?.len() > HISTORY_LIMIT {
+                    return None;
+                }
+                let trades: Vec<Trade> = serde::Deserialize::deserialize(rows).ok()?;
+                if !trades.iter().all(Trade::valid) {
+                    return None;
+                }
+                (trades, total)
+            }
+            _ => return None,
+        };
         Some(Self {
+            history,
+            realized_sol,
             usd,
             sol,
             positions,
@@ -492,7 +578,7 @@ impl App {
     }
 
     pub fn key(&mut self, key: u16) {
-        if matches!(key, VK_BACK | VK_ESCAPE) {
+        if key == VK_R {
             if self.detail {
                 self.detail = false;
                 self.feed.focus.clear();
@@ -506,7 +592,7 @@ impl App {
         let x = isize::from(key == VK_RIGHT) - isize::from(key == VK_LEFT);
         let y = isize::from(key == VK_DOWN) - isize::from(key == VK_UP);
         if !self.detail && x != 0 {
-            self.tab = cycle(self.tab, x, 3);
+            self.tab = cycle(self.tab, x, 4);
             self.index = 0;
             self.profile_row = 0;
             self.until = 0;
@@ -523,7 +609,7 @@ impl App {
             if key == VK_RETURN {
                 self.queue_order();
             }
-        } else if self.tab != 2 {
+        } else if self.tab < 2 {
             let rows = self.items();
             self.index = self
                 .index
@@ -541,7 +627,11 @@ impl App {
                     .or_insert_with(|| coin.clone());
             }
         } else {
-            let count = if self.presets { 3 } else { 4 };
+            let count = if self.tab == 2 && !self.presets {
+                self.wallet.history.len() + 1
+            } else {
+                3
+            };
             self.profile_row = cycle(self.profile_row, y, count);
             if key == VK_RETURN {
                 self.select_profile();
@@ -550,14 +640,18 @@ impl App {
     }
 
     fn select_profile(&mut self) {
+        if self.tab == 2 {
+            if self.profile_row == 0 {
+                self.presets = !self.presets;
+            } else if self.presets {
+                self.buy = self.profile_row == 1;
+                self.set_preset(1);
+            }
+            return;
+        }
         if self.profile_row == 0 {
-            self.presets = !self.presets;
-        } else if self.presets {
-            self.buy = self.profile_row == 1;
-            self.set_preset(1);
-        } else if self.profile_row == 1 {
             self.deposit = !self.deposit;
-        } else if self.profile_row == 2 {
+        } else if self.profile_row == 1 {
             self.size = cycle(self.size, 1, Self::PERCENTS.len());
         } else if self.available() {
             if !self.fresh() {
@@ -604,7 +698,7 @@ impl App {
         }
         let fraction = if self.buy {
             if self.wallet.sol < self.amount() {
-                self.say("Get SOL in Profile");
+                self.say("Get SOL in Wallet");
                 return;
             }
             self.amount() / self.wallet.sol
@@ -721,9 +815,7 @@ mod tests {
         app.feed.list_failed = true;
         app.feed.rate_failed = true;
         app.key(VK_LEFT);
-        for _ in 0..3 {
-            app.key(VK_DOWN);
-        }
+        app.key(VK_UP);
         app.key(VK_RETURN);
         assert_eq!(app.wallet.sol, 0.0);
         assert_eq!(app.notice, "SOL/USD unavailable");
@@ -745,6 +837,8 @@ mod tests {
         app.feed.rows.push(coin.clone());
         app.feed.record(coin.clone(), now());
         app.key(VK_LEFT);
+        assert_eq!(app.tab, 3);
+        app.key(VK_LEFT);
         assert_eq!(app.tab, 2);
         app.key(VK_RETURN);
         assert!(app.presets);
@@ -753,9 +847,8 @@ mod tests {
         assert_eq!(app.amount(), 0.25);
         app.key(VK_UP);
         app.key(VK_RETURN);
-        for _ in 0..3 {
-            app.key(VK_DOWN);
-        }
+        app.key(VK_RIGHT);
+        app.key(VK_UP);
         app.key(VK_RETURN);
         assert_eq!(app.wallet.sol, 2.5);
 
@@ -769,7 +862,7 @@ mod tests {
         assert_eq!(app.wallet.positions.len(), 1);
         assert_eq!(app.wallet.sol, 2.25);
 
-        app.key(VK_BACK);
+        app.key(VK_R);
         app.key(VK_RIGHT);
         app.key(VK_RETURN);
         assert!(app.detail && !app.buy);
@@ -788,6 +881,16 @@ mod tests {
         assert!(!restored.locked);
         assert_eq!(restored.wallet.sol, app.wallet.sol);
         assert_eq!(restored.bid, app.bid);
+        assert_eq!(restored.wallet.history.len(), 2);
+        restored.visible(true);
+        restored.key(VK_RIGHT);
+        restored.key(VK_RIGHT);
+        restored.key(VK_UP);
+        assert_eq!(restored.profile_row, 2);
+        restored.key(VK_DOWN);
+        assert_eq!(restored.profile_row, 0);
+        restored.key(VK_R);
+        assert!(!restored.feed.active);
 
         app.key(VK_LEFT);
         app.key(VK_RETURN);
@@ -814,6 +917,7 @@ mod tests {
         apps.feed.rate_at = now();
 
         apps.key(VK_LEFT);
+        apps.key(VK_LEFT);
         apps.key(VK_RETURN);
         apps.key(VK_DOWN);
         apps.key(VK_RETURN);
@@ -823,6 +927,7 @@ mod tests {
 
         apps.key(VK_UP);
         apps.key(VK_RETURN);
+        apps.key(VK_RIGHT);
         apps.key(VK_UP);
         apps.key(VK_RETURN);
         assert_eq!((apps.wallet.usd, apps.wallet.sol), (1000.0, 0.0));
@@ -832,6 +937,7 @@ mod tests {
         apps.locked = true;
         apps.key(VK_RIGHT);
         assert_eq!(apps.tab, 0);
+        apps.key(VK_LEFT);
         apps.key(VK_LEFT);
         apps.key(VK_RETURN);
         apps.key(VK_DOWN);
@@ -876,5 +982,51 @@ mod tests {
             fs::read_to_string(&file).unwrap(),
             r#"{"positions":{},"sol":0,"usd":-1}"#
         );
+    }
+
+    #[test]
+    fn history_legacy_partial_sale_and_reload() {
+        let old = serde_json::json!({"usd": 0, "sol": 5, "positions": {}});
+        let mut ledger = Ledger::from_json(&old).unwrap();
+        assert_eq!(ledger.realized_sol, 0.0);
+        assert!(ledger.history.is_empty());
+        assert!(ledger.trade(true, "a", "AAA", 0.4, 1., 1e6, 100.));
+        assert!(ledger.trade(true, "a", "AAA", 0.5, 2., 1e6, 100.));
+        assert_eq!(ledger.history[0].sol, 2.);
+        assert_eq!(ledger.history[1].pnl_sol, 0.);
+        let units = ledger.positions["a"].units;
+        assert!(ledger.trade(false, "a", "AAA", 0.25, 4., 1e6, 100.));
+        let sale = &ledger.history[2];
+        assert!(!sale.buy && sale.pnl_sol > 0.);
+        assert_eq!(sale.units, units / 4.);
+        assert!((sale.pnl_sol - (sale.sol - 3.5 / 4.)).abs() < 1e-12);
+        assert_eq!(ledger.realized_sol, sale.pnl_sol);
+        let dir = Fixture::new();
+        let file = dir.file("history.json");
+        save_wallet(&file, &ledger, 0, 0).unwrap();
+        let (mut restored, mut data) = read_wallet(&file).unwrap();
+        assert_eq!(restored.history, ledger.history);
+        assert_eq!(restored.realized_sol, ledger.realized_sol);
+        assert!(restored.trade(false, "a", "AAA", 1., 0.01, 1e6, 100.));
+        assert!(restored.history[3].pnl_sol < 0.);
+        assert!((restored.realized_sol - (restored.sol - 5.)).abs() < 1e-12);
+        assert!(!restored.trade(false, "a", "AAA", 1., 1., 1e6, 100.));
+        assert_eq!(restored.history.len(), 4);
+        data["history"][0]["pnlSol"] = Value::from(1.);
+        assert!(Ledger::from_json(&data).is_none());
+    }
+
+    #[test]
+    fn history_rollover_preserves_lifetime_realized_total() {
+        let mut ledger = Ledger::default();
+        assert!(ledger.exchange(true, 1., 100.));
+        for n in 0..=HISTORY_LIMIT / 2 {
+            let mint = n.to_string();
+            assert!(ledger.trade(true, &mint, "COIN", 0.01, 1., 1e6, 100.));
+            assert!(ledger.trade(false, &mint, "COIN", 1., 1.5, 1e6, 100.));
+        }
+        assert_eq!(ledger.history.len(), HISTORY_LIMIT);
+        assert_eq!(ledger.history[0].mint, "1");
+        assert!((ledger.realized_sol - (ledger.sol - 10.)).abs() < 1e-10);
     }
 }

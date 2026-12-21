@@ -52,6 +52,7 @@ impl Runtime {
                 let worker = thread::spawn(move || feed::worker(net, visibility));
                 let mut active = false;
                 let mut previous = Vec::new();
+                let mut last_paint = 0;
                 #[cfg(feature = "dev")]
                 let mut frames = crate::diagnostics::Frames::default();
                 loop {
@@ -72,6 +73,7 @@ impl Runtime {
                     let mut a = app.lock().unwrap();
                     #[cfg(feature = "dev")]
                     let wait = start.elapsed().as_secs_f64() * 1000.;
+                    let input = cmd.is_some();
                     match cmd {
                         Some(Command::Stop) => break,
                         Some(Command::Open) => {
@@ -90,7 +92,7 @@ impl Runtime {
                                 "control vk={k} tab={} detail={} row={} ms={}",
                                 a.tab,
                                 a.detail as u8,
-                                if a.tab == 2 { a.profile_row } else { a.index },
+                                if a.tab >= 2 { a.profile_row } else { a.index },
                                 crate::now() - t
                             );
                         }
@@ -107,6 +109,22 @@ impl Runtime {
                         active = false;
                         continue;
                     }
+                    // VISE draws the last uploaded texture every tick. Repaint only
+                    // changed content, loading animation and the one-second age labels.
+                    let time = crate::now();
+                    let loading =
+                        a.tab == 0 && !a.detail && a.feed.rows.is_empty() && !a.feed.list_failed;
+                    if !input
+                        && !a.feed.dirty
+                        && a.feed.result.is_none()
+                        && !loading
+                        && time.saturating_sub(last_paint) < 1000
+                        && !(last_paint < a.until && time >= a.until)
+                    {
+                        continue;
+                    }
+                    last_paint = time;
+                    a.feed.dirty = false;
                     a.finish();
                     let mut frame = view::draw(&mut a);
                     drop(a);

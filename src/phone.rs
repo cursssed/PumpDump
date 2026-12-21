@@ -123,9 +123,37 @@ const NAMES: [&CStr; 3] = [
     c"pumpdump_frame_b",
     c"pumpdump_frame_c",
 ];
-const KEYS: [u16; 7] = [
-    VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_RETURN, VK_BACK, VK_ESCAPE,
-];
+const KEYS: [u16; 6] = [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_RETURN, VK_R];
+
+#[derive(Default)]
+struct Input {
+    held: [bool; 6],
+    ignore_until: [u64; 6],
+    focused: bool,
+}
+
+impl Input {
+    fn sample(&mut self, time: u64, focused: bool, pressed: [bool; 6]) -> Option<u16> {
+        // Swallow the tile activation and keys already held on focus changes.
+        if !self.focused || !focused {
+            self.focused = focused;
+            self.held = pressed;
+            self.ignore_until = [time + 100; 6];
+            return None;
+        }
+        let previous = std::mem::replace(&mut self.held, pressed);
+        let mut action = None;
+        // A single action per tick, with Back taking priority over Select.
+        for i in 0..KEYS.len() {
+            if pressed[i] && !previous[i] && time >= self.ignore_until[i] {
+                // VODKA may report the same keyboard press via PAD a tick later.
+                self.ignore_until[i] = time + 75;
+                action = Some(KEYS[i]);
+            }
+        }
+        action
+    }
+}
 struct Plugin {
     host: usize,
     handle: u64,
@@ -133,7 +161,7 @@ struct Plugin {
     handset: Handset,
     tile: u32,
     logo: u64,
-    keys: [bool; 7],
+    input: Input,
     running: bool,
     closing: bool,
     frames: [u64; 3],
@@ -147,7 +175,7 @@ impl Plugin {
         self.closing = true;
         let _ = self.runtime.tx.send(Command::Close);
         if let Some(claim) = ui.claim {
-            claim(ui.ctx, self.tile, 0, c"Pump Dump".as_ptr());
+            claim(ui.ctx, self.tile, 0, c"Pump & Dump".as_ptr());
         }
     }
     unsafe fn tick(&mut self, ui: &Ui) {
@@ -168,7 +196,7 @@ impl Plugin {
             let code = ui.add.unwrap()(
                 ui.ctx,
                 c"pumpdump".as_ptr(),
-                c"Pump Dump".as_ptr(),
+                c"Pump & Dump".as_ptr(),
                 self.logo,
                 &mut id,
             );
@@ -207,24 +235,28 @@ impl Plugin {
         let mut pid = 0;
         GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
         let foreground = pid == std::process::id();
-        let pressed = KEYS.map(|k| foreground && GetAsyncKeyState(k as i32) < 0);
+        let mut pressed = [false; 6];
+        if foreground {
+            pressed = Handset::controls(host);
+            for (i, key) in KEYS.iter().enumerate() {
+                pressed[i] |= GetAsyncKeyState(*key as i32) < 0;
+            }
+            pressed[4] |= GetAsyncKeyState(VK_SHIFT as i32) < 0;
+        }
         if !self.running {
-            self.keys = pressed;
+            self.input = Input::default();
             self.running = true;
             self.opened = now();
             self.current = 0;
             *self.runtime.slot.lock().unwrap() = None;
             if let Some(claim) = ui.claim {
-                claim(ui.ctx, self.tile, 1, c"Pump Dump".as_ptr());
+                claim(ui.ctx, self.tile, 1, c"Pump & Dump".as_ptr());
             }
             let _ = self.runtime.tx.send(Command::Open);
         }
-        for (i, key) in KEYS.iter().enumerate() {
-            if pressed[i] && !self.keys[i] {
-                let _ = self.runtime.tx.send(Command::Key(*key));
-            }
+        if let Some(key) = self.input.sample(now(), foreground, pressed) {
+            let _ = self.runtime.tx.send(Command::Key(key));
         }
-        self.keys = pressed;
         let output = self.runtime.slot.lock().unwrap().take();
         match output {
             Some(Output::Exit) => {
@@ -289,9 +321,9 @@ unsafe extern "C" fn vise_plugin_init(host: *const Host, info: *mut Info) -> i32
             size: size_of::<Info>() as u32,
             major: 1,
             minor: 1,
-            name: text("Pump Dump"),
+            name: text("Pump & Dump"),
             version: text(env!("CARGO_PKG_VERSION")),
-            author: text("Pump Dump"),
+            author: text("Pump & Dump"),
         });
         let Ok(mut state) = PLUGIN.lock() else {
             return 8;
@@ -316,7 +348,7 @@ unsafe extern "C" fn vise_plugin_init(host: *const Host, info: *mut Info) -> i32
             handset: Default::default(),
             tile: 0,
             logo: 0,
-            keys: [false; 7],
+            input: Input::default(),
             running: false,
             closing: false,
             frames: [0; 3],
@@ -347,6 +379,22 @@ unsafe extern "C" fn vise_plugin_shutdown(host: *const Host) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn input_edges_ignore_activation_and_delayed_duplicates() {
+        let mut input = Input::default();
+        let mut keys = [false; 6];
+        keys[4] = true;
+        assert_eq!(input.sample(0, true, keys), None);
+        assert_eq!(input.sample(500, true, keys), None);
+        input.sample(520, true, [false; 6]);
+        assert_eq!(input.sample(550, true, keys), Some(VK_RETURN));
+        input.sample(570, true, [false; 6]);
+        assert_eq!(input.sample(590, true, keys), None);
+        keys[5] = true;
+        assert_eq!(input.sample(690, true, keys), Some(VK_R));
+        input.sample(700, false, [false; 6]);
+        assert_eq!(input.sample(850, true, keys), None);
+    }
     #[test]
     fn layout() {
         assert_eq!(std::mem::offset_of!(Ui, add), 144);

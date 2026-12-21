@@ -1,6 +1,8 @@
-# Pump Dump
+# Pump & Dump
 
-Trade Pump.fun and PumpSwap memecoins on the GTA VI in-game phone. Pump Dump uses live market quotes and simulates every trade locally. You start with $1,000 and 0 SOL in a separate account. Your BuckMe balance stays untouched. No Solana wallet or API keys are required.
+Trade Pump.fun and PumpSwap memecoins on the GTA VI in-game phone. Pump & Dump uses live market quotes and simulates every trade locally. You start with $1,000 and 0 SOL in a separate account. Your BuckMe balance stays untouched. No Solana wallet or API keys are required.
+
+> **Network access** — Opening the app sends HTTPS requests to [external services](#network-requests) for prices, token lists and icons. Providers can see your public IP, request times and the token addresses requested. Balances, orders, trade history and game saves stay local.
 
 ## Requirements
 
@@ -12,8 +14,8 @@ Trade Pump.fun and PumpSwap memecoins on the GTA VI in-game phone. Pump Dump use
 
 1. Exit the game completely. If VISE already works, skip to step 3.
 2. Extract the **VISE Runner Bundle** and run `Install-VISE.cmd`. Choose **Install / Update VISE** and select the folder containing the `vodka.exe` your launcher uses. Choose **None** if you don't need a trainer. Keep the bundled `xinput1_4.dll` next to `vodka.exe`.
-3. Remove any old copies of Pump Dump from `mods` and `plugins`. Copy only **`PumpDump.asi`** into the `plugins` folder next to `vodka.exe`.
-4. Launch the game, open the phone, select the green-and-white **Pump Dump** capsule and press **Enter**.
+3. Remove any old copies of Pump & Dump from `mods` and `plugins`. Copy only **`PumpDump.asi`** into the `plugins` folder next to `vodka.exe`.
+4. Launch the game, open the phone, select the green-and-white **Pump & Dump** capsule and use the phone's **Select** action.
 
 ## Troubleshooting
 
@@ -26,19 +28,18 @@ Trade Pump.fun and PumpSwap memecoins on the GTA VI in-game phone. Pump Dump use
 
 ## First trade and controls
 
-From **Coins**, press ← to open **Profile**. In **SOL wallet**, press ↑ to select **Get**, then **Enter** to exchange 25% of your starting dollars for SOL. Press → to return to the list. Select a coin and press **Enter** to open its chart.
+Use the **arrow keys** or **D-pad** to move. Confirm with **Shift / Enter** or **A / Cross**. Go back with **R** or **B / Circle**.
 
-| Screen | ← → | ↑ ↓ | Enter |
-|---|---|---|---|
-| Coins / Portfolio | Switch tabs | Select a coin | Open chart |
-| Coin chart | Choose Buy or Sell | Change order size | Submit order |
-| Profile | Switch bottom tabs | Select a row | Change value or activate button |
+1. From **Coins**, press ← to open **Wallet**. Press ↑ once and confirm **Get** to exchange 25% of your starting dollars for SOL. **Direction** and **Use balance** change the exchange settings.
+2. Press → to return to **Coins**. Choose a token and confirm to open its chart. Use ← → to choose **Buy** or **Sell** and ↑ ↓ to adjust the amount. Confirm to submit immediately.
+3. After a buy fills, **Open position** shows the current value and unrealized P&L in USD. The app converts your SOL cost basis at the current SOL/USD rate.
 
-In **Profile**, select the top switch and press **Enter** to toggle between **SOL wallet** and **Quick orders**. In the wallet, press **Enter** on the direction or percentage row to change it. Only **Get** executes the exchange.
+The bottom tabs cycle right through **Coins → Portfolio → Profile → Wallet → Coins**. Open a holding in **Portfolio** to sell it. Back returns from a chart to the list and keeps pending orders active. Back on a main tab closes the app. Closing the app or phone cancels unfilled orders without charging your account.
 
-**Quick orders** offers nine buy sizes from 0.01 to 10 SOL and sell sizes of 10%, 25%, 50% or 100% of your position. Changes here and on the chart save automatically. On the chart, **Enter** immediately submits the displayed order.
+In **Profile**, confirm the top switch to toggle between two views.
 
-**Backspace** or **Esc** returns from a chart to the list and closes the app from a top-level screen. Returning to the list keeps a pending order active. Closing the app or phone cancels any unfilled order without charging your account.
+- **Trade history** — Scroll with ↑ ↓ through the last 500 fills, newest first. Each sale shows realized P&L in SOL after subtracting the average cost of the units sold. The lifetime total includes older sales beyond the list and starts when you first use this feature. Earlier trades cannot be reconstructed.
+- **Quick orders** — Choose one of nine buy amounts from 0.01 to 10 SOL and a sell fraction of 10%, 25%, 50% or 100%. Changes here and on the chart save automatically.
 
 ## Order execution
 
@@ -56,11 +57,31 @@ SOL/USD updates roughly once a minute through Coinbase, with Kraken and CoinGeck
 
 Polling runs only while the app is open. Closing it cancels requests and clears the icon cache. On reopening, the app waits for fresh data. A loading animation appears on first launch. If providers are unreachable, the app retries, preserves your portfolio and labels stale estimates **Last known**.
 
+### Network requests
+
+The app uses HTTPS GET with user agent `PumpDump/1.0`. The URLs below include the search terms and query parameters sent to each provider. `{mint}` is a public Solana token address.
+
+| Purpose | URL |
+|---|---|
+| Token lists | `https://api.dexscreener.com/latest/dex/search?q=pumpfun` |
+| | `https://api.dexscreener.com/latest/dex/search?q=pumpswap` |
+| List fallbacks | `https://api.geckoterminal.com/api/v2/networks/solana/dexes/pump-fun/pools?include=base_token` |
+| | `https://api.geckoterminal.com/api/v2/networks/solana/dexes/pumpswap/pools?include=base_token` |
+| Token quote | `https://api.dexscreener.com/tokens/v1/solana/{mint}` |
+| Quote fallback | `https://api.geckoterminal.com/api/v2/networks/solana/tokens/{mint}/pools?include=base_token` |
+| SOL/USD | `https://api.coinbase.com/v2/prices/SOL-USD/spot` |
+| Rate fallbacks | `https://api.kraken.com/0/public/Ticker?pair=SOLUSD` |
+| | `https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd` |
+| Token icon | `https://cdn.dexscreener.com/tokens/solana/{mint}.png?format=png` |
+| Optional icon redirect | `https://cdn.dexscreener.com/cms/images/{image-id}?width=64&height=64&quality=90&format=png` |
+
+Only icon requests follow a redirect, at most once and only under `https://cdn.dexscreener.com/cms/images/`. The last row shows an example. The CDN supplies the image path and query parameters, which can vary.
+
 ## Development
 
 ### Implementation notes
 
-[nirholas/pump-fun-sdk](https://github.com/nirholas/pump-fun-sdk) served as a reference for its separation of bonding curve and AMM quotes. The SDK requires Node.js. [pump-stream](https://github.com/blixvip/pump-stream) focuses on WebSocket events and [pumpfun-api](https://github.com/no-limit-nodes/pumpfun-api) uses a separate Python server. Pump Dump uses reqwest and Tokio directly and bundles none of these three projects.
+[nirholas/pump-fun-sdk](https://github.com/nirholas/pump-fun-sdk) served as a reference for its separation of bonding curve and AMM quotes. The SDK requires Node.js. [pump-stream](https://github.com/blixvip/pump-stream) focuses on WebSocket events and [pumpfun-api](https://github.com/no-limit-nodes/pumpfun-api) uses a separate Python server. Pump & Dump uses reqwest and Tokio directly and bundles none of these three projects.
 
 ### Building and testing
 
@@ -80,7 +101,7 @@ In game, verify the icon, screen transition, arrow keys, return to the phone men
 
 Run `bash build.sh dev` for an optimized build with local logging. Exit the game and replace `PumpDump.asi` with `build/PumpDump.dev.asi` for the test. Install only one variant at a time. Both use the same profile.
 
-1. Open Pump Dump, scroll through the list and keep a chart open for 15–20 seconds.
+1. Open Pump & Dump, scroll through the list and keep a chart open for 15–20 seconds.
 2. Test the arrow keys, change the order size and close the app. Wait a second and open `%LOCALAPPDATA%\PumpDump\PumpDump.dev.log`. Timestamps use UTC. Each session starts with `dev.start`.
 3. Exit the game and restore the regular plugin. The existing log can be deleted independently of the profile.
 
