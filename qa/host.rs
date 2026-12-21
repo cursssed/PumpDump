@@ -25,6 +25,52 @@ static FRAME: AtomicUsize = AtomicUsize::new(0);
 static TARGET: AtomicUsize = AtomicUsize::new(5);
 static DRAWS: AtomicUsize = AtomicUsize::new(0);
 static UPLOADS: AtomicUsize = AtomicUsize::new(0);
+static SAVE: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+static BANK: AtomicUsize = AtomicUsize::new(1_000);
+static SAVE_READS: AtomicUsize = AtomicUsize::new(0);
+static BANK_READS: AtomicUsize = AtomicUsize::new(0);
+const GENERATION: u64 = 1;
+unsafe extern "C" fn save_get(
+    _: usize,
+    name: *const i8,
+    generation: *mut u64,
+    out: *mut u8,
+    capacity: u32,
+    len: *mut u32,
+    present: *mut i32,
+) -> i32 {
+    assert_eq!(CStr::from_ptr(name), c"pumpdump.ledger.v1");
+    let bytes = SAVE.lock().unwrap();
+    SAVE_READS.fetch_add(1, SeqCst);
+    *generation = GENERATION;
+    *len = bytes.len() as u32;
+    *present = (!bytes.is_empty()) as i32;
+    if capacity < *len {
+        return 2;
+    }
+    if !bytes.is_empty() {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len());
+    }
+    0
+}
+unsafe extern "C" fn save_set(
+    _: usize,
+    name: *const i8,
+    generation: u64,
+    data: *const u8,
+    len: u32,
+) -> i32 {
+    assert_eq!(CStr::from_ptr(name), c"pumpdump.ledger.v1");
+    if generation != GENERATION || len > 4096 {
+        return 2;
+    }
+    let mut bytes = SAVE.lock().unwrap();
+    bytes.clear();
+    if len != 0 {
+        bytes.extend_from_slice(std::slice::from_raw_parts(data, len as usize));
+    }
+    0
+}
 unsafe extern "C" fn reg(_: usize, t: usize, _: usize, out: *mut u64) -> i32 {
     TICK.store(t, SeqCst);
     *out = 1;
@@ -81,6 +127,26 @@ unsafe extern "C" fn invoke(_: usize, h: u64, call: *mut u64) -> i32 {
     let out = call.add(34);
     *call.add(1) = 4;
     *out = match h {
+        // VISE returns the amount credited, but the new balance on debit.
+        0x5649534542414E4B => {
+            BANK_READS.fetch_add(1, SeqCst);
+            BANK.load(SeqCst) as u64
+        }
+        0x56495345424B524D => 999_999_999 - BANK.load(SeqCst) as u64,
+        0x56495345424B4352 => {
+            let credit = (*args as usize).min(999_999_999 - BANK.load(SeqCst));
+            BANK.fetch_add(credit, SeqCst);
+            credit as u64
+        }
+        0x5649534543415331 => {
+            assert_eq!(*args, 0x545AA73A);
+            let before = BANK.load(SeqCst);
+            let after = before
+                .checked_add_signed(*args.add(1) as isize)
+                .unwrap_or(before);
+            BANK.store(after, SeqCst);
+            after as u64
+        }
         0x6471F11FF69D8A77 => 1,
         0x562E4C2A72A20A2F => 2,
         0xC9C4698B309482AE | 0x6DEF2C9A2589560C => 8,
@@ -124,6 +190,8 @@ fn main() {
         ui[37] = release as *const () as usize;
         ui[42] = open as *const () as usize;
         ui[48] = poll as *const () as usize;
+        ui[52] = save_get as *const () as usize;
+        ui[53] = save_set as *const () as usize;
         ui[74] = upload as *const () as usize;
         ui[80] = claim as *const () as usize;
         set(ui.as_ptr());
@@ -150,6 +218,9 @@ fn main() {
         }
         assert_eq!(TARGET.load(SeqCst), 5);
         assert!(DRAWS.load(SeqCst) > 3);
+        assert!(SAVE_READS.load(SeqCst) > 0, "missing story lookup");
+        assert!(BANK_READS.load(SeqCst) > 0, "missing BuckMe lookup");
+        assert_eq!(BANK.load(SeqCst), 1_000, "unexpected transfer");
         stop(host.as_ptr());
         assert_eq!(TICK.load(SeqCst), 0);
         let log = dir.join("PumpDump/PumpDump.log");

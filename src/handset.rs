@@ -28,7 +28,7 @@ const WARM_DRAWS: u8 = 3;
 // VISE scripts/lib/ui_kit_game.luau READ families: game menu, script pad, frontend.
 // Keep in sync with phone::KEYS. Sample before disabling the phone controls.
 const CONTROL_PRESSED: u64 = 0x6A8DA5B50C5DE432;
-const PHONE_CONTROLS: [[u64; 3]; 8] = [
+const PHONE_CONTROLS: [[u64; 3]; 9] = [
     [0xAD7FCC5B, 0x1AF81D9E, 0xA65EBAB4], // left
     [0x65F9EC5B, 0x82A9B758, 0xDEB34313], // right
     [0x911CB09E, 0x0DC15ADD, 0x6319DB71], // up
@@ -37,8 +37,9 @@ const PHONE_CONTROLS: [[u64; 3]; 8] = [
     [0x308588E6, 0x22A3B800, 0x156F7119], // back
     [0x110AD1D2, 0x91E9231C, 0x17BEC168], // next tab (RB)
     [0xCBD5B26E, 0xE624C062, 0xE885EF16], // previous tab (LB)
+    [0xD596CFB0, 0x771D6E13, 0x7C0162C0], // Y / Triangle
 ];
-const EXTRA_BLOCKED: &[u64] = &[0xD596CFB0, 0x771D6E13, 0x7C0162C0, 0x4CF871D0];
+const EXTRA_BLOCKED: &[u64] = &[0x4CF871D0];
 
 #[repr(C)]
 struct NativeCall {
@@ -71,10 +72,10 @@ const _: () = {
     assert!(std::mem::offset_of!(NativeCall, returns) == 272);
 };
 
-struct Natives<'a>(&'a HostNativePrefix);
+pub(crate) struct Natives<'a>(&'a HostNativePrefix);
 
 impl<'a> Natives<'a> {
-    unsafe fn from_host(host: *const c_void) -> Option<Self> {
+    pub(crate) unsafe fn from_host(host: *const c_void) -> Option<Self> {
         let host = host.cast::<HostNativePrefix>();
         if host.is_null()
             || unsafe { host.cast::<u32>().read() } < size_of::<HostNativePrefix>() as u32
@@ -102,7 +103,7 @@ impl<'a> Natives<'a> {
         (status == 0).then_some(call)
     }
 
-    fn value(&self, native: u64, args: &[u64]) -> Option<u64> {
+    pub(crate) fn value(&self, native: u64, args: &[u64]) -> Option<u64> {
         let call = self.call(native, args)?;
         (call.return_count >= 1).then_some(call.returns[0])
     }
@@ -184,9 +185,9 @@ fn joaat(name: &str) -> u32 {
 }
 
 impl Handset {
-    pub unsafe fn controls(host: *const c_void) -> [bool; 8] {
+    pub unsafe fn controls(host: *const c_void) -> [bool; 9] {
         let Some(natives) = (unsafe { Natives::from_host(host) }) else {
-            return [false; 8];
+            return [false; 9];
         };
         PHONE_CONTROLS.map(|family| {
             family.into_iter().any(|id| {
@@ -481,7 +482,10 @@ mod tests {
         let game = RefCell::new(Game::default());
         let host = host(&game);
         let held = unsafe { Handset::controls(ptr::from_ref(&host).cast()) };
-        assert_eq!(held, [false, true, false, false, true, true, true, true]);
+        assert_eq!(
+            held,
+            [false, true, false, false, true, true, true, true, false]
+        );
     }
 
     #[test]

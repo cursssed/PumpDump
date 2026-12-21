@@ -1,7 +1,10 @@
+#[path = "charts.rs"]
+mod charts;
 use crate::Coin;
 use image::{imageops, ImageFormat, ImageReader, Limits, RgbaImage};
 use reqwest::{header, redirect, Client, StatusCode};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
@@ -234,7 +237,9 @@ enum Download {
 
 pub struct Market {
     client: Option<Client>,
+    pools: Mutex<BTreeMap<String, String>>,
     dex: Provider,
+    jupiter: Provider,
     gecko: Provider,
     coinbase: Provider,
     kraken: Provider,
@@ -257,6 +262,8 @@ impl Market {
             .ok();
         Self {
             client,
+            pools: Mutex::default(),
+            jupiter: Provider::new("https://api.jup.ag"),
             dex: Provider::new("https://api.dexscreener.com"),
             gecko: Provider::new("https://api.geckoterminal.com"),
             coinbase: Provider::new("https://api.coinbase.com"),
@@ -348,7 +355,23 @@ impl Market {
         }
     }
 
-    async fn dex_list(&self, exchange: &str) -> Vec<Coin> {
+    fn remember_pool(&self, mint: &str, pool: &str) {
+        if !valid_mint(pool) {
+            return;
+        }
+        let mut pools = self.pools.lock().unwrap();
+        if pools.len() >= 256 {
+            pools.clear()
+        }
+        pools.insert(mint.into(), pool.into());
+    }
+
+    async fn dex_list(
+        &self,
+        exchange: &str,
+        ranks: &mut BTreeMap<String, f64>,
+        sort: usize,
+    ) -> Vec<Coin> {
         let document = self
             .get(&self.dex, &format!("/latest/dex/search?q={exchange}"))
             .await;
@@ -360,6 +383,13 @@ impl Market {
             if let Some(coin) = dex_coin(pair) {
                 // PumpSwap permits pools for tokens from other launchpads.
                 if exchange != "pumpswap" || coin.mint.ends_with("pump") {
+                    let score = if sort == 2 {
+                        number(&pair["pairCreatedAt"])
+                    } else {
+                        number(&pair["volume"]["m5"])
+                    };
+                    let rank = ranks.entry(coin.mint.clone()).or_default();
+                    *rank = rank.max(score);
                     upsert(&mut coins, coin);
                 }
             }
@@ -371,6 +401,10 @@ impl Market {
         let document = self
             .get(&self.gecko, &format!("{path}?include=base_token"))
             .await;
+        self.gecko_rows(&document, mint)
+    }
+
+    fn gecko_rows(&self, document: &Value, mint: Option<&str>) -> Vec<Coin> {
         let tokens = array(&document["included"]);
         let mut coins = Vec::new();
         for pool in array(&document["data"]) {
@@ -396,6 +430,13 @@ impl Market {
             let pool = &pool["attributes"];
             let price = number(&pool["base_token_price_usd"]);
             if price > 0.0 {
+                if coins
+                    .iter()
+                    .find(|c: &&Coin| c.mint == address)
+                    .is_none_or(|c| c.liquidity < number(&pool["reserve_in_usd"]))
+                {
+                    self.remember_pool(address, string(&pool["address"]));
+                }
                 upsert(
                     &mut coins,
                     Coin {
@@ -414,9 +455,69 @@ impl Market {
     }
 
     pub async fn list(&self) -> Vec<Coin> {
+        self.memes(0).await
+    }
+
+    // Holder ranking is scoped to the Pump.fun subset of the 24h trending sample.
+    pub async fn holder_rows(&self) -> (Vec<Coin>, BTreeMap<String, u64>) {
+        let doc = self
+            .get(&self.jupiter, "/tokens/v2/toptrending/24h?limit=100")
+            .await;
+        let mut rows = Vec::new();
+        let mut counts = BTreeMap::new();
+        for token in array(&doc) {
+            let address = string(&token["id"]);
+            let price = number(&token["usdPrice"]);
+            let Some(count) = token["holderCount"].as_u64() else {
+                continue;
+            };
+            if !valid_mint(address)
+                || string(&token["launchpad"]) != "pump.fun"
+                || price <= 0.
+                || string(&token["symbol"]).is_empty()
+            {
+                continue;
+            }
+            counts.insert(address.to_owned(), count);
+            self.remember_pool(address, string(&token["graduatedPool"]));
+            upsert(
+                &mut rows,
+                Coin {
+                    mint: address.into(),
+                    symbol: string(&token["symbol"]).into(),
+                    name: string(&token["name"]).into(),
+                    price,
+                    cap: number(&token["mcap"]),
+                    change: number(&token["stats24h"]["priceChange"]),
+                    liquidity: number(&token["liquidity"]),
+                },
+            );
+        }
+        rows.sort_by_key(|row| std::cmp::Reverse(counts[&row.mint]));
+        (rows, counts)
+    }
+
+    pub async fn memes(&self, sort: usize) -> Vec<Coin> {
+        if sort == 3 {
+            return self.holder_rows().await.0;
+        }
+        if matches!(sort, 0 | 2) {
+            let category = if sort == 0 {
+                "trending_pools"
+            } else {
+                "new_pools"
+            };
+            let rows = self
+                .gecko_pools(&format!("/api/v2/networks/solana/{category}"), None)
+                .await;
+            if !rows.is_empty() {
+                return rows;
+            }
+        }
+        let mut ranks = BTreeMap::new();
         const DEX_PATH: &str = "/api/v2/networks/solana/dexes";
-        let mut coins = self.dex_list("pumpfun").await;
-        let mut migrated = self.dex_list("pumpswap").await;
+        let mut coins = self.dex_list("pumpfun", &mut ranks, sort).await;
+        let mut migrated = self.dex_list("pumpswap", &mut ranks, sort).await;
         if coins.is_empty() {
             coins = self
                 .gecko_pools(&format!("{DEX_PATH}/pump-fun/pools"), None)
@@ -430,7 +531,11 @@ impl Market {
         for coin in migrated {
             upsert(&mut coins, coin);
         }
-        coins.sort_by(|a, b| b.cap.partial_cmp(&a.cap).unwrap());
+        let score = |c: &Coin| match sort {
+            1 => c.change.abs(),
+            _ => ranks.get(&c.mint).copied().unwrap_or_default(),
+        };
+        coins.sort_by(|a, b| score(b).total_cmp(&score(a)));
         coins
     }
 
@@ -447,34 +552,31 @@ impl Market {
         let pairs = self
             .get(&self.dex, &format!("/tokens/v1/solana/{mint}"))
             .await;
+        let pair = best_pair(&pairs, mint);
+        if let Some(pair) = pair {
+            self.remember_pool(mint, string(&pair["pairAddress"]));
+        }
         if stock(mint) {
-            return stocks(&pairs).into_iter().find(|c| c.mint == mint);
-        }
-        let mut best: Option<(bool, Coin)> = None;
-        for pair in array(&pairs) {
-            let Some(coin) = dex_coin(pair).filter(|coin| coin.mint == mint) else {
-                continue;
-            };
-            let is_pump = matches!(string(&pair["dexId"]), "pumpfun" | "pumpswap");
-            if best.as_ref().is_none_or(|(best_is_pump, best)| {
-                (is_pump, coin.liquidity) > (*best_is_pump, best.liquidity)
-            }) {
-                best = Some((is_pump, coin));
+            if let Some(c) = stocks(&pairs).into_iter().find(|c| c.mint == mint) {
+                return Some(c);
             }
+        } else if let Some(c) = pair.and_then(dex_coin).filter(|c| c.liquidity > 0.) {
+            return Some(c);
         }
-        let best = best.map(|(_, coin)| coin);
-        if best.as_ref().is_some_and(|coin| coin.liquidity > 0.0) {
-            return best;
+        let doc = self
+            .get(
+                &self.gecko,
+                &format!("/api/v2/networks/solana/tokens/{mint}/pools?include=base_token"),
+            )
+            .await;
+        if stock(mint) {
+            return confirmed_loss(mint, &pairs, &doc);
         }
-
-        self.gecko_pools(
-            &format!("/api/v2/networks/solana/tokens/{mint}/pools"),
-            Some(mint),
-        )
-        .await
-        .into_iter()
-        .next()
-        .or(best)
+        let quote = self
+            .gecko_rows(&doc, Some(mint))
+            .into_iter()
+            .find(|c| c.liquidity > 0.);
+        quote.or_else(|| confirmed_loss(mint, &pairs, &doc))
     }
 
     pub async fn sol_usd(&self) -> f64 {
@@ -534,6 +636,47 @@ impl Market {
             _ => Vec::new(),
         }
     }
+}
+
+fn best_pair<'a>(pairs: &'a Value, mint: &str) -> Option<&'a Value> {
+    let priority =
+        |p: &Value| !stock(mint) && matches!(string(&p["dexId"]), "pumpfun" | "pumpswap");
+    let liquidity = |p: &Value| number(&p["liquidity"]["usd"]);
+    array(pairs)
+        .iter()
+        .filter(|p| {
+            string(&p["chainId"]) == "solana"
+                && string(&p["baseToken"]["address"]) == mint
+                && number(&p["priceUsd"]) > 0.
+        })
+        .max_by(|a, b| {
+            (liquidity(a) > 0., priority(a))
+                .cmp(&(liquidity(b) > 0., priority(b)))
+                .then_with(|| liquidity(a).total_cmp(&liquidity(b)))
+        })
+}
+
+// Never convert a network error, malformed data or a missing liquidity field into a loss.
+fn confirmed_loss(mint: &str, pairs: &Value, doc: &Value) -> Option<Coin> {
+    let dex_empty = pairs.as_array()?.iter().all(|p| {
+        string(&p["chainId"]) == "solana"
+            && string(&p["baseToken"]["address"]) == mint
+            && p["liquidity"]["usd"].as_f64() == Some(0.)
+    });
+    let gecko_empty = doc["data"].as_array()?.iter().all(|p| {
+        p["relationships"]["base_token"]["data"]["id"]
+            .as_str()
+            .and_then(|s| s.strip_prefix("solana_"))
+            == Some(mint)
+            && string(&p["attributes"]["reserve_in_usd"])
+                .parse::<f64>()
+                .ok()
+                == Some(0.)
+    });
+    (dex_empty && gecko_empty).then(|| Coin {
+        mint: mint.into(),
+        ..Default::default()
+    })
 }
 
 fn string(value: &Value) -> &str {
@@ -656,6 +799,38 @@ mod tests {
         assert_eq!(rows[0].liquidity, 12.);
     }
     use super::*;
+
+    #[test]
+    fn zero_quote_requires_corroboration() {
+        let empty = serde_json::json!([]);
+        let gecko = serde_json::json!({"data":[]});
+        assert!(confirmed_loss("asset", &empty, &gecko).is_some());
+        assert!(confirmed_loss("asset", &Value::Null, &gecko).is_none());
+        assert!(confirmed_loss("asset", &empty, &Value::Null).is_none());
+        let mut pair = serde_json::json!([{"chainId":"solana","baseToken":{"address":"asset"}}]);
+        assert!(confirmed_loss("asset", &pair, &gecko).is_none());
+        pair[0]["liquidity"] = serde_json::json!({"usd":0});
+        assert!(confirmed_loss("asset", &pair, &gecko).is_some());
+        assert!(confirmed_loss("other", &pair, &gecko).is_none());
+    }
+    #[test]
+    #[ignore = "public market categories"]
+    fn live_discovery() {
+        runtime().block_on(async {
+            let m = Market::new();
+            for sort in [0, 1, 2] {
+                let rows = m.memes(sort).await;
+                println!("sort={sort} rows={}", rows.len());
+                assert!(!rows.is_empty());
+            }
+            let (rows, counts) = m.holder_rows().await;
+            println!("ranked {} Pump.fun tokens", rows.len());
+            assert!(!rows.is_empty());
+            assert!(rows
+                .windows(2)
+                .all(|ab| counts[&ab[0].mint] >= counts[&ab[1].mint]));
+        });
+    }
 
     fn runtime() -> tokio::runtime::Runtime {
         tokio::runtime::Builder::new_current_thread()

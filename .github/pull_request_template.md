@@ -11,4 +11,4 @@ What does this fix or add? Link the related issue and note any changes to saved 
 
 ## Evidence
 
-Include screenshots or sanitized log excerpts when useful. Give the relevant UTC time range from `%LOCALAPPDATA%\PumpDump\PumpDump.log` or `PumpDump.previous.log`. Remove personal paths, account details and secrets. Keep profiles, `paper.json`, game saves and local binaries out of the PR.
+Include screenshots or sanitized log excerpts when useful. Give the relevant UTC time range from `%LOCALAPPDATA%\PumpDump\PumpDump.log` or `PumpDump.previous.log`. Remove personal paths, account details and secrets. Keep profiles, encrypted snapshots, `paper.json`, game saves and local binaries out of the PR.

@@ -1,0 +1,44 @@
+name: Release Pump & Dump
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          path-type: inherit
+          install: mingw-w64-x86_64-gcc coreutils
+
+      - name: Test and build the Windows GNU plugin
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+          export RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-gnu
+          bash build.sh test
+          cd build
+          sha256sum PumpDump.asi > PumpDump.asi.sha256
+          sha256sum --check PumpDump.asi.sha256
+
+      - name: Publish the tested plugin and its checksum
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+            build/PumpDump.asi build/PumpDump.asi.sha256

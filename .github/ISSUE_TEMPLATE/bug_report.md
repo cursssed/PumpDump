@@ -25,4 +25,4 @@ Describe what you expected and what happened instead. Include any message shown 
 
 Give the date and time of the issue in UTC. The standard `PumpDump.asi` logs automatically. Open `%LOCALAPPDATA%\PumpDump` in File Explorer and check `PumpDump.log` or the rotated `PumpDump.previous.log`. Paste a short excerpt around the event or attach a sanitized text file. If the icon never appeared, include the relevant plugin loading lines from `vise.log` next to `vodka.exe`. If no log exists, say so.
 
-Remove personal paths, account details and secrets. Never upload `paper.json`, profile folders or game saves.
+Remove personal paths, account details and secrets. Never upload encrypted snapshots, `paper.json`, profile folders or game saves.

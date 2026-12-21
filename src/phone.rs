@@ -65,7 +65,12 @@ struct Ui {
     open: Option<unsafe extern "C" fn(Ptr, *mut i32) -> i32>,
     contacts: [usize; 5],
     poll: Option<unsafe extern "C" fn(Ptr, u32, *mut u32) -> i32>,
-    state: [usize; 25],
+    before_save: [usize; 3],
+    save_get: Option<
+        unsafe extern "C" fn(Ptr, *const c_char, *mut u64, *mut u8, u32, *mut u32, *mut i32) -> i32,
+    >,
+    save_set: Option<unsafe extern "C" fn(Ptr, *const c_char, u64, *const u8, u32) -> i32>,
+    state: [usize; 20],
     upload: Option<
         unsafe extern "C" fn(Ptr, *const c_char, u32, u32, *const u8, usize, *mut u64) -> i32,
     >,
@@ -123,24 +128,24 @@ const NAMES: [&CStr; 3] = [
     c"pumpdump_frame_b",
     c"pumpdump_frame_c",
 ];
-const KEYS: [u16; 8] = [
-    VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_RETURN, VK_R, VK_TAB, VK_PRIOR,
+const KEYS: [u16; 9] = [
+    VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_RETURN, VK_R, VK_TAB, VK_PRIOR, VK_SPACE,
 ];
 
 #[derive(Default)]
 struct Input {
-    held: [bool; 8],
-    ignore_until: [u64; 8],
+    held: [bool; 9],
+    ignore_until: [u64; 9],
     focused: bool,
 }
 
 impl Input {
-    fn sample(&mut self, time: u64, focused: bool, pressed: [bool; 8]) -> Option<u16> {
+    fn sample(&mut self, time: u64, focused: bool, pressed: [bool; 9]) -> Option<u16> {
         // Swallow the tile activation and keys already held on focus changes.
         if !self.focused || !focused {
             self.focused = focused;
             self.held = pressed;
-            self.ignore_until = [time + 100; 8];
+            self.ignore_until = [time + 100; 9];
             return None;
         }
         // VODKA also maps keyboard Tab to LB. Suppress that mirrored
@@ -175,8 +180,100 @@ struct Plugin {
     current: usize,
     retry: u64,
     opened: u64,
+    generation: Option<u64>,
+    next_read: u64,
+    next_bank: u64,
+}
+const BLOB: &CStr = c"pumpdump.ledger.v1";
+struct StoryHost<'a> {
+    ui: &'a Ui,
+    host: *const c_void,
+}
+impl StoryHost<'_> {
+    fn native(&self, hash: u64, args: &[u64]) -> Option<i64> {
+        let n = unsafe { crate::handset::Natives::from_host(self.host) }?;
+        let v = n.value(hash, args)? as i64;
+        (0..=crate::story::MAX_BANK).contains(&v).then_some(v)
+    }
+}
+impl crate::story::Backend for StoryHost<'_> {
+    fn set(&self, g: u64, data: &[u8]) -> bool {
+        self.ui.save_set.is_some_and(|set| unsafe {
+            set(
+                self.ui.ctx,
+                BLOB.as_ptr(),
+                g,
+                data.as_ptr(),
+                data.len() as u32,
+            ) == 0
+        })
+    }
+    fn balance(&self) -> Option<i64> {
+        self.native(0x5649534542414E4B, &[0])
+    }
+    fn room(&self) -> Option<i64> {
+        self.native(0x56495345424B524D, &[])
+    }
+    fn transfer(&self, delta: i64) -> Option<i64> {
+        if delta > 0 {
+            self.native(0x56495345424B4352, &[delta as u64])
+        } else {
+            // The debit native acts on one bank item. Refuse a split balance.
+            let bucket = self.native(0x5649534543415331, &[0x545AA73A, 0])?;
+            if self.balance() != Some(bucket) || bucket < -delta {
+                return None;
+            }
+            self.native(0x5649534543415331, &[0x545AA73A, delta as u64])
+        }
+    }
 }
 impl Plugin {
+    // Register the name before the first load, even if the phone has never opened.
+    unsafe fn story(&mut self, ui: &Ui, open: bool) {
+        use crate::story::{self, Backend};
+        let t = now();
+        if !open && t < self.next_read {
+            return;
+        }
+        self.next_read = t + 500;
+        let mut bytes = [0u8; 4096];
+        let (mut gen, mut len, mut present) = (0, 0, -1);
+        let valid = ui.save_get.is_some_and(|get| {
+            get(
+                ui.ctx,
+                BLOB.as_ptr(),
+                &mut gen,
+                bytes.as_mut_ptr(),
+                4096,
+                &mut len,
+                &mut present,
+            ) == 0
+        }) && len <= 4096
+            && ((present == 0 && len == 0) || (present == 1 && len > 0));
+        let current = valid.then_some(gen);
+        if current != self.generation {
+            self.generation = current;
+            self.next_bank = 0;
+            let _ = self.runtime.tx.send(Command::Story(
+                current.map(|g| (g, bytes[..len as usize].to_vec())),
+            ));
+            *self.runtime.slot.lock().unwrap() = None;
+        }
+        let host = StoryHost {
+            ui,
+            host: self.host as *const c_void,
+        };
+        self.runtime.bridge.process(|job| {
+            if !valid || !open || !self.running {
+                return story::Outcome::Rejected;
+            }
+            story::apply(&host, job, gen, &bytes[..len as usize])
+        });
+        if open && (t >= self.next_bank || !self.running) {
+            self.next_bank = t + 1000;
+            let _ = self.runtime.tx.send(Command::Bank(host.balance()));
+        }
+    }
     unsafe fn close(&mut self, ui: &Ui) {
         self.running = false;
         self.closing = true;
@@ -188,6 +285,7 @@ impl Plugin {
     unsafe fn tick(&mut self, ui: &Ui) {
         let host = self.host as *const c_void;
         if self.tile == 0 {
+            self.story(ui, false);
             if now() < self.retry {
                 return;
             }
@@ -215,6 +313,9 @@ impl Plugin {
         }
         let mut launch = 0;
         ui.poll.unwrap()(ui.ctx, self.tile, &mut launch);
+        if !self.running && launch == 0 {
+            self.story(ui, false);
+        }
         if self.closing {
             if self.handset.close(host) {
                 self.closing = false;
@@ -236,19 +337,21 @@ impl Plugin {
             }
             return;
         }
+        self.story(ui, true);
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             GetForegroundWindow, GetWindowThreadProcessId,
         };
         let mut pid = 0;
         GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
         let foreground = pid == std::process::id();
-        let mut pressed = [false; 8];
+        let mut pressed = [false; 9];
         if foreground {
             pressed = Handset::controls(host);
             for (i, key) in KEYS.iter().take(7).enumerate() {
                 pressed[i] |= GetAsyncKeyState(*key as i32) < 0;
             }
             pressed[4] |= GetAsyncKeyState(VK_SHIFT as i32) < 0;
+            pressed[8] |= GetAsyncKeyState(VK_SPACE as i32) < 0;
         }
         if !self.running {
             self.input = Input::default();
@@ -360,6 +463,9 @@ unsafe extern "C" fn vise_plugin_init(host: *const Host, info: *mut Info) -> i32
             current: 0,
             retry: 0,
             opened: 0,
+            generation: None,
+            next_read: 0,
+            next_bank: 0,
         });
         0
     })
@@ -386,23 +492,23 @@ mod tests {
     #[test]
     fn input_edges_ignore_activation_and_delayed_duplicates() {
         let mut input = Input::default();
-        let mut keys = [false; 8];
+        let mut keys = [false; 9];
         keys[4] = true;
         assert_eq!(input.sample(0, true, keys), None);
         assert_eq!(input.sample(500, true, keys), None);
-        input.sample(520, true, [false; 8]);
+        input.sample(520, true, [false; 9]);
         assert_eq!(input.sample(550, true, keys), Some(VK_RETURN));
-        input.sample(570, true, [false; 8]);
+        input.sample(570, true, [false; 9]);
         assert_eq!(input.sample(590, true, keys), None);
         keys[5] = true;
         assert_eq!(input.sample(690, true, keys), Some(VK_R));
-        input.sample(700, false, [false; 8]);
+        input.sample(700, false, [false; 9]);
         assert_eq!(input.sample(850, true, keys), None);
     }
     #[test]
     fn shoulder_buttons_and_mirrored_tab() {
         let mut input = Input::default();
-        let mut keys = [false; 8];
+        let mut keys = [false; 9];
         input.sample(0, true, keys);
         keys[6] = true;
         keys[7] = true;
@@ -425,6 +531,8 @@ mod tests {
     fn layout() {
         assert_eq!(std::mem::offset_of!(Ui, add), 144);
         assert_eq!(std::mem::offset_of!(Ui, poll), 384);
+        assert_eq!(std::mem::offset_of!(Ui, save_get), 416);
+        assert_eq!(std::mem::offset_of!(Ui, save_set), 424);
         assert_eq!(std::mem::offset_of!(Ui, upload), 592);
         assert_eq!(std::mem::offset_of!(Ui, claim), 640);
         assert_eq!(size_of::<Info>(), 56);

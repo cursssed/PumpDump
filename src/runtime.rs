@@ -7,6 +7,8 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use windows_sys::Win32::Graphics::GdiPlus::{GdiplusShutdown, GdiplusStartup, GdiplusStartupInput};
 pub enum Command {
+    Story(Option<(u64, Vec<u8>)>),
+    Bank(Option<i64>),
     Open,
     Close,
     Key(u16),
@@ -18,6 +20,7 @@ pub enum Output {
 }
 pub type Slot = Arc<Mutex<Option<Output>>>;
 pub struct Runtime {
+    pub bridge: crate::story::Bridge,
     pub tx: Sender<Command>,
     pub slot: Slot,
     thread: Option<JoinHandle<()>>,
@@ -27,6 +30,8 @@ impl Runtime {
         let (tx, rx) = mpsc::channel();
         let slot: Slot = Arc::default();
         let out = slot.clone();
+        let bridge = crate::story::Bridge::default();
+        let worker_bridge = bridge.clone();
         let thread = thread::Builder::new()
             .name("PumpDump".into())
             .spawn(move || {
@@ -41,7 +46,7 @@ impl Runtime {
                 let mut a = App::default();
                 if let Some(dir) = crate::data_dir().filter(|d| std::fs::create_dir_all(d).is_ok())
                 {
-                    a.load(dir.join("paper.json"))
+                    a.bind(dir, worker_bridge)
                 } else {
                     a.locked = true
                 }
@@ -73,6 +78,17 @@ impl Runtime {
                     let input = cmd.is_some();
                     match cmd {
                         Some(Command::Stop) => break,
+                        Some(Command::Story(data)) => {
+                            signal.send_replace(0);
+                            a.apply_story(data);
+                            previous.clear();
+                            if active {
+                                signal.send_replace(a.feed.session);
+                            }
+                        }
+                        Some(Command::Bank(balance)) => {
+                            a.bank = balance;
+                        }
                         Some(Command::Open) => {
                             a.visible(true);
                             signal.send_replace(a.feed.session);
@@ -142,6 +158,7 @@ impl Runtime {
             .ok()?;
         Some(Self {
             tx,
+            bridge,
             slot,
             thread: Some(thread),
         })

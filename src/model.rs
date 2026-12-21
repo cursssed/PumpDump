@@ -10,7 +10,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    VK_DOWN, VK_LEFT, VK_PRIOR, VK_R, VK_RETURN, VK_RIGHT, VK_TAB, VK_UP,
+    VK_DOWN, VK_LEFT, VK_PRIOR, VK_R, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP,
 };
 
 #[derive(Clone, Debug, Serialize)]
@@ -54,7 +54,6 @@ pub struct Ledger {
     pub realized_sol: f64,
     pub positions: BTreeMap<String, Position>,
     pub sol: f64,
-    pub usd: f64,
 }
 
 impl Default for Ledger {
@@ -64,7 +63,6 @@ impl Default for Ledger {
             history: Vec::new(),
             realized_sol: 0.0,
             sol: 0.0,
-            usd: 1000.0,
         }
     }
 }
@@ -102,31 +100,6 @@ fn pool_output_usd(input_usd: f64, reserve_usd: f64) -> f64 {
 }
 
 impl Ledger {
-    pub fn exchange(&mut self, buy_sol: bool, fraction: f64, sol_usd: f64) -> bool {
-        if !valid_fraction(fraction) || !positive(sol_usd) {
-            return false;
-        }
-
-        let (source, target) = if buy_sol {
-            (&mut self.usd, &mut self.sol)
-        } else {
-            (&mut self.sol, &mut self.usd)
-        };
-        let spent = *source * fraction;
-        let received = if buy_sol {
-            spent / sol_usd
-        } else {
-            spent * sol_usd
-        };
-        if !positive(spent) || *source - spent >= *source || !can_credit(*target, received) {
-            return false;
-        }
-
-        *source -= spent;
-        *target += received;
-        true
-    }
-
     // Recorded on the candidate ledger, so a failed save discards the fill too.
     fn record_fill(&mut self, trade: Trade) {
         if self.history.len() == HISTORY_LIMIT {
@@ -241,8 +214,7 @@ impl Ledger {
         true
     }
 
-    fn from_json(data: &Value) -> Option<Self> {
-        let usd = read_number(data.get("usd")?)?;
+    pub(crate) fn from_json(data: &Value) -> Option<Self> {
         let sol = read_number(data.get("sol")?)?;
         let holdings = data.get("positions")?.as_object()?;
         let mut positions = BTreeMap::new();
@@ -282,7 +254,7 @@ impl Ledger {
         Some(Self {
             history,
             realized_sol,
-            usd,
+
             sol,
             positions,
         })
@@ -293,6 +265,10 @@ pub struct App {
     pub feed: Feed,
     pub wallet: Ledger,
     pub file: PathBuf,
+    bridge: Option<crate::story::Bridge>,
+    generation: u64,
+    pub bank: Option<i64>,
+    pub receipt: Option<(i64, u64)>,
     pub locked: bool,
     pub detail: bool,
     pub buy: bool,
@@ -316,6 +292,10 @@ impl Default for App {
             wallet: Ledger::default(),
             file: PathBuf::new(),
             locked: false,
+            bridge: None,
+            generation: 0,
+            bank: None,
+            receipt: None,
             detail: false,
             buy: true,
             tab: 0,
@@ -335,7 +315,7 @@ impl Default for App {
 
 const MAX_WALLET_BYTES: u64 = 4 * 1024 * 1024;
 
-fn read_wallet(file: &Path) -> Option<(Ledger, Value)> {
+fn settings(file: &Path) -> Option<Value> {
     let mut buffer = Vec::new();
     File::open(file)
         .ok()?
@@ -346,8 +326,7 @@ fn read_wallet(file: &Path) -> Option<(Ledger, Value)> {
         return None;
     }
     let bytes = buffer.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&buffer);
-    let data = serde_json::from_slice(bytes).ok()?;
-    Some((Ledger::from_json(&data)?, data))
+    serde_json::from_slice(bytes).ok()
 }
 
 fn read_preset(data: &Value, key: &str, count: usize, default: usize) -> usize {
@@ -366,16 +345,11 @@ fn failure(stage: &'static str, error: io::Error) -> (&'static str, i32) {
     (stage, error.raw_os_error().unwrap_or_default())
 }
 
-fn save_wallet(
-    path: &Path,
-    wallet: &Ledger,
-    bid: usize,
-    ask: usize,
-) -> Result<(), (&'static str, i32)> {
+fn save_settings(path: &Path, bid: usize, ask: usize) -> Result<(), (&'static str, i32)> {
     let mut temp = path.as_os_str().to_os_string();
     temp.push(".tmp");
     let temp = PathBuf::from(temp);
-    let mut data = serde_json::to_value(wallet).map_err(|_| ("serialize", 0))?;
+    let mut data = serde_json::json!({});
     data["quickBuy"] = Value::from(bid);
     data["quickSell"] = Value::from(ask);
     let bytes = serde_json::to_vec(&data).map_err(|_| ("serialize", 0))?;
@@ -419,7 +393,7 @@ impl App {
     pub fn fresh(&self) -> bool {
         self.feed.active
             && !self.feed.rate_failed
-            && self.feed.rate > 0.0
+            && positive(self.feed.rate)
             && now().wrapping_sub(self.feed.rate_at) < 150_000
     }
 
@@ -428,66 +402,111 @@ impl App {
         self.until = now() + 5500;
     }
 
-    pub fn load(&mut self, path: PathBuf) {
-        self.file = path;
-        let metadata = match fs::metadata(&self.file) {
-            Ok(metadata) => metadata,
-            Err(error) => {
-                self.locked = error.kind() != io::ErrorKind::NotFound;
-                return;
-            }
-        };
+    pub fn bind(&mut self, dir: PathBuf, bridge: crate::story::Bridge) {
         self.locked = true;
-        if metadata.len() > MAX_WALLET_BYTES {
-            return;
+        self.bridge = Some(bridge);
+        self.file = dir.join("settings.json");
+        if let Some(data) = settings(&self.file).or_else(|| settings(&dir.join("paper.json"))) {
+            self.bid = read_preset(&data, "quickBuy", Self::SIZES.len(), self.bid);
+            self.ask = read_preset(&data, "quickSell", Self::PERCENTS.len(), self.ask);
         }
-        let Some((wallet, data)) = read_wallet(&self.file) else {
-            return;
+    }
+
+    pub fn apply_story(&mut self, story: Option<(u64, Vec<u8>)>) {
+        let session = self.feed.session;
+        let active = self.feed.active;
+        self.feed = Feed::default();
+        self.feed.session = session;
+        self.visible(active);
+        self.detail = false;
+        self.index = 0;
+        self.profile_row = 0;
+        self.receipt = None;
+        self.bank = None;
+        self.until = 0;
+        let account = story.and_then(|(g, bytes)| {
+            self.generation = g;
+            self.bridge.as_ref()?;
+            if bytes.is_empty() {
+                Some(Ledger::default())
+            } else {
+                crate::snapshot::decode(self.file.parent()?, &bytes)
+            }
+        });
+        self.locked = account.is_none();
+        self.wallet = account.unwrap_or_default();
+        diag!(
+            "story.load generation={} locked={}",
+            self.generation,
+            self.locked
+        );
+    }
+
+    fn publish(&mut self, candidate: Ledger, transfer: Option<(i64, i64)>) -> bool {
+        use crate::story::Outcome;
+        let Some(bridge) = self.bridge.as_ref().filter(|_| !self.locked) else {
+            return false;
         };
-        self.wallet = wallet;
-        self.bid = read_preset(&data, "quickBuy", Self::SIZES.len(), self.bid);
-        self.ask = read_preset(&data, "quickSell", Self::PERCENTS.len(), self.ask);
-        self.locked = false;
+        let Some(dir) = self.file.parent() else {
+            return false;
+        };
+        match bridge.submit(dir, self.generation, &candidate, &self.wallet, transfer) {
+            Outcome::Ok => {
+                self.wallet = candidate;
+                true
+            }
+            Outcome::Rejected => {
+                self.say("Save or transfer declined");
+                false
+            }
+            Outcome::Uncertain => {
+                self.locked = true;
+                self.say("Reload your story save");
+                false
+            }
+        }
     }
 
     fn commit(&mut self, candidate: Option<Ledger>) -> bool {
-        let started = std::time::Instant::now();
-        let settings = candidate.is_none();
-        let kind = if settings { "preset" } else { "wallet" };
-
-        let result = if self.locked || self.file.as_os_str().is_empty() {
+        if let Some(next) = candidate {
+            return self.publish(next, None);
+        }
+        let result = if self.file.as_os_str().is_empty() {
             Err(("unavailable", 0))
         } else {
-            save_wallet(
-                &self.file,
-                candidate.as_ref().unwrap_or(&self.wallet),
-                self.bid,
-                self.ask,
-            )
+            save_settings(&self.file, self.bid, self.ask)
         };
-        if let Err((_stage, _error)) = result {
-            diag!(
-                "save.failed kind={kind} stage={_stage} error={_error} ms={:.2}",
-                started.elapsed().as_secs_f64() * 1000.0
-            );
-            if settings {
-                self.unsaved = true;
-                self.say("Settings kept in memory");
-            } else {
-                self.say("Save failed - cancelled");
-            }
-            return false;
+        self.unsaved = result.is_err();
+        if let Err((stage, error)) = result {
+            diag!("save.failed kind=preset stage={stage} error={error}");
+            self.say("Settings kept in memory");
         }
+        !self.unsaved
+    }
 
-        diag!(
-            "save.ok kind={kind} ms={:.2}",
-            started.elapsed().as_secs_f64() * 1000.0
-        );
-        self.unsaved = false;
-        if let Some(wallet) = candidate {
-            self.wallet = wallet;
+    pub fn exchange_quote(&self) -> Option<(i64, f64)> {
+        if !self.fresh() || !self.available() {
+            return None;
         }
-        true
+        let bank = self.bank?;
+        let source = if self.deposit {
+            bank as f64
+        } else {
+            self.wallet.sol * self.feed.rate
+        };
+        let dollars = (source * self.fraction()).floor();
+        if !(1.0..=crate::story::MAX_BANK as f64).contains(&dollars) {
+            return None;
+        }
+        let sol = dollars / self.feed.rate;
+        if !positive(sol)
+            || (self.deposit && !can_credit(self.wallet.sol, sol))
+            || (!self.deposit
+                && (sol > self.wallet.sol || self.wallet.sol - sol >= self.wallet.sol))
+        {
+            return None;
+        }
+        Some((dollars as i64, sol))
     }
 
     pub fn finish(&mut self) {
@@ -576,6 +595,12 @@ impl App {
     }
 
     pub fn key(&mut self, key: u16) {
+        if key == VK_SPACE && self.tab == 0 && !self.detail && self.feed.section == 0 {
+            self.feed.sort = cycle(self.feed.sort, 1, 4);
+            self.index = 0;
+            self.until = 0;
+            return;
+        }
         if matches!(key, VK_TAB | VK_PRIOR) {
             if self.tab == 0 && !self.detail {
                 self.feed.section = cycle(self.feed.section, if key == VK_TAB { 1 } else { -1 }, 3);
@@ -664,15 +689,27 @@ impl App {
                 self.say("SOL/USD unavailable");
                 return;
             }
-            let mut next = self.wallet.clone();
-            if !next.exchange(self.deposit, self.fraction(), self.feed.rate) {
-                self.say("Insufficient balance");
-            } else if self.commit(Some(next)) {
-                self.say(if self.deposit {
-                    "Converted to SOL"
+            let Some((usd, sol)) = self.exchange_quote() else {
+                self.say(if self.bank.is_none() {
+                    "BuckMe unavailable"
                 } else {
-                    "Converted to USD"
+                    "Minimum transfer $1"
                 });
+                return;
+            };
+            let bank = self.bank.unwrap();
+            let delta = if self.deposit { -usd } else { usd };
+            let mut next = self.wallet.clone();
+            next.sol += if self.deposit { sol } else { -sol };
+            self.receipt = None;
+            if self.publish(next, Some((bank, delta))) {
+                self.bank = Some(bank + delta);
+                if self.deposit {
+                    self.say("SOL received")
+                } else {
+                    self.receipt = Some((usd, now() + 5500));
+                    self.say("BuckMe transfer complete")
+                }
             }
         }
     }
@@ -738,10 +775,42 @@ fn cycle(index: usize, delta: isize, count: usize) -> usize {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn payout_keeps_fractional_dollars_and_resets_on_load() {
+        let dir = Fixture::new();
+        let mut a = App::default();
+        let b = bind_new(&mut a, &dir);
+        a.visible(true);
+        for sort in [1, 2, 3, 0] {
+            a.key(VK_SPACE);
+            assert_eq!(a.feed.sort, sort)
+        }
+        a.feed.rate = 100.;
+        a.feed.rate_at = now();
+        a.bank = Some(27);
+        a.wallet.sol = 1.234;
+        a.key(VK_LEFT);
+        a.key(VK_RETURN);
+        a.size = 3;
+        assert_eq!(a.exchange_quote(), Some((123, 1.23)));
+        a.key(VK_UP);
+        tick(&b, || a.key(VK_RETURN));
+        assert_eq!(a.bank, Some(150));
+        assert!(a
+            .receipt
+            .is_some_and(|(amount, until)| amount == 123 && until > now()));
+        assert!((a.wallet.sol - 0.004).abs() < 1e-10);
+        assert!(a.exchange_quote().is_none());
+        a.feed.order = Some(Order::default());
+        a.apply_story(Some((2, Vec::new())));
+        assert!(a.receipt.is_none() && a.bank.is_none() && a.feed.order.is_none());
+        assert_eq!(a.wallet.sol, 0.);
+    }
+    #[test]
     fn market_tabs_isolate_lists_and_orders() {
         let dir = Fixture::new();
         let mut a = App::default();
-        a.load(dir.file("markets.json"));
+        let bridge = bind_new(&mut a, &dir);
+        let mut bytes = Vec::new();
         a.visible(true);
         a.feed.rate = 100.;
         a.feed.rate_at = now();
@@ -778,7 +847,7 @@ mod tests {
             coin.price = 101.;
             a.feed.record(coin.clone(), now());
             a.feed.result = Some((order, coin));
-            a.finish();
+            bytes = tick(&bridge, || a.finish());
             assert!(a.wallet.positions.contains_key(*id));
             assert!(a.items().is_empty());
             a.key(VK_PRIOR);
@@ -789,12 +858,15 @@ mod tests {
         assert_eq!(a.feed.section, 2);
         assert_eq!(a.items().len(), 2);
         let mut restored = App::default();
-        restored.load(a.file.clone());
+        restored.bind(dir.0.clone(), bridge);
+        restored.apply_story(Some((2, bytes)));
         assert_eq!(restored.wallet.history.len(), 2);
         assert_eq!(restored.wallet.positions.len(), 2);
     }
     use super::*;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use crate::story::{Bridge, Outcome};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::time::Duration;
 
     struct Fixture(PathBuf);
 
@@ -822,14 +894,43 @@ mod tests {
         }
     }
 
+    fn bind_new(app: &mut App, dir: &Fixture) -> Bridge {
+        let bridge = Bridge::default();
+        app.bind(dir.0.clone(), bridge.clone());
+        app.apply_story(Some((1, Vec::new())));
+        app.bank = Some(1000);
+        bridge
+    }
+
+    fn tick(bridge: &Bridge, operation: impl FnOnce()) -> Vec<u8> {
+        let finished = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                let mut bytes = Vec::new();
+                while !finished.load(Ordering::Acquire) {
+                    bridge.process(|job| {
+                        bytes.clone_from(&job.bytes);
+                        Outcome::Ok
+                    });
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                bytes
+            });
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation));
+            finished.store(true, Ordering::Release);
+            let bytes = worker.join().unwrap();
+            if let Err(error) = result {
+                std::panic::resume_unwind(error);
+            }
+            assert!(!bytes.is_empty());
+            bytes
+        })
+    }
+
     #[test]
     fn ledger_transactions_and_json() {
         let mut ledger = Ledger::default();
-        assert_eq!(ledger.usd, 1000.0);
-        assert!(!ledger.exchange(false, 1.0, 100.0));
-        assert!(!ledger.exchange(true, 1.01, 100.0));
-        assert!(ledger.exchange(true, 0.5, 100.0));
-        assert_eq!((ledger.usd, ledger.sol), (500.0, 5.0));
+        ledger.sol = 5.0;
 
         assert!(!ledger.trade(true, "mint", "COIN", 1.0, 2.0, 0.0, 100.0));
         assert!(!ledger.trade(true, "mint", "COIN", 1.0, f64::INFINITY, 10000.0, 100.0));
@@ -852,10 +953,10 @@ mod tests {
         assert_eq!(serde_json::to_string(&restored).unwrap(), snapshot);
         assert!(serde_json::from_str::<Value>("invalid JSON").is_err());
         for malformed in [
-            r#"{"usd":4,"sol":0,"positions":{"bad":{"symbol":"BAD","units":-2,"costSol":0}}}"#,
-            r#"{"usd":4,"sol":0,"positions":{"bad":{"symbol":"BAD","units":0,"costSol":0}}}"#,
-            r#"{"usd":true,"sol":0,"positions":{}}"#,
-            r#"{"usd":4,"sol":0,"positions":[]}"#,
+            r#"{"sol":0,"positions":{"bad":{"symbol":"BAD","units":-2,"costSol":0}}}"#,
+            r#"{"sol":0,"positions":{"bad":{"symbol":"BAD","units":0,"costSol":0}}}"#,
+            r#"{"sol":true,"positions":{}}"#,
+            r#"{"sol":0,"positions":[]}"#,
         ] {
             assert!(Ledger::from_json(&serde_json::from_str(malformed).unwrap()).is_none());
         }
@@ -863,16 +964,14 @@ mod tests {
         assert!(restored.trade(false, "mint", "COIN", 1.0, 2.0, 10000.0, 100.0));
         assert!(restored.positions.is_empty());
         assert!(!restored.trade(false, "mint", "COIN", 1.0, 2.0, 10000.0, 100.0));
-        assert!(restored.exchange(false, 1.0, 100.0));
-        assert_eq!(restored.sol, 0.0);
-        assert!((500.0..1000.0).contains(&restored.usd));
+        assert!((2.5..5.0).contains(&restored.sol));
     }
 
     #[test]
     fn navigation_exchange_dump_and_hide() {
         let dir = Fixture::new();
         let mut app = App::default();
-        app.load(dir.file("wallet.json"));
+        let bridge = bind_new(&mut app, &dir);
         app.visible(true);
         app.feed.lists[0].list_failed = true;
         app.feed.rate_failed = true;
@@ -911,7 +1010,9 @@ mod tests {
         app.key(VK_RETURN);
         app.key(VK_RIGHT);
         app.key(VK_UP);
-        app.key(VK_RETURN);
+        assert_eq!(app.exchange_quote(), Some((250, 2.5)));
+        let before_buy = tick(&bridge, || app.key(VK_RETURN));
+        assert_eq!(app.bank, Some(750));
         assert_eq!(app.wallet.sol, 2.5);
 
         app.key(VK_RIGHT);
@@ -920,7 +1021,7 @@ mod tests {
         app.key(VK_RETURN);
         let buy = app.feed.order.take().unwrap();
         app.feed.result = Some((buy, coin.clone()));
-        app.finish();
+        tick(&bridge, || app.finish());
         assert_eq!(app.wallet.positions.len(), 1);
         assert_eq!(app.wallet.sol, 2.25);
 
@@ -933,13 +1034,19 @@ mod tests {
         assert_eq!(sell.fraction, 1.0);
         coin.price *= 0.01;
         app.feed.result = Some((sell, coin.clone()));
-        app.finish();
+        let after_sell = tick(&bridge, || app.finish());
         assert!(app.wallet.positions.is_empty());
         assert!(app.wallet.sol < 2.26);
         assert_eq!(app.notice, "Late exit - dumped!");
 
         let mut restored = App::default();
-        restored.load(app.file.clone());
+        restored.bind(dir.0.clone(), bridge);
+        restored.apply_story(Some((2, after_sell.clone())));
+        assert_eq!(restored.wallet.history.len(), 2);
+        restored.apply_story(Some((3, before_buy)));
+        assert_eq!(restored.wallet.sol, 2.5);
+        assert!(restored.wallet.history.is_empty());
+        restored.apply_story(Some((4, after_sell)));
         assert!(!restored.locked);
         assert_eq!(restored.wallet.sol, app.wallet.sol);
         assert_eq!(restored.bid, app.bid);
@@ -969,86 +1076,45 @@ mod tests {
     }
 
     #[test]
-    fn failed_save_keeps_settings_and_wallet_recovers() {
+    fn settings_only_migration_and_invalid_story_load() {
         let dir = Fixture::new();
-        let mut apps = App::default();
-        apps.visible(true);
-        apps.load(dir.file("blocked.json"));
-        fs::create_dir(dir.file("blocked.json.tmp")).unwrap();
-        apps.feed.rate = 100.0;
-        apps.feed.rate_at = now();
-
-        apps.key(VK_LEFT);
-        apps.key(VK_LEFT);
-        apps.key(VK_RETURN);
-        apps.key(VK_DOWN);
-        apps.key(VK_RETURN);
-        assert_eq!(apps.amount(), 0.25);
-        assert!(apps.unsaved);
-        assert_eq!(apps.notice, "Settings kept in memory");
-
-        apps.key(VK_UP);
-        apps.key(VK_RETURN);
-        apps.key(VK_RIGHT);
-        apps.key(VK_UP);
-        apps.key(VK_RETURN);
-        assert_eq!((apps.wallet.usd, apps.wallet.sol), (1000.0, 0.0));
-        assert_eq!(apps.notice, "Save failed - cancelled");
-        assert!(!apps.file.exists());
-
-        apps.locked = true;
-        apps.key(VK_RIGHT);
-        assert_eq!(apps.tab, 0);
-        apps.key(VK_LEFT);
-        apps.key(VK_LEFT);
-        apps.key(VK_RETURN);
-        apps.key(VK_DOWN);
-        apps.key(VK_RETURN);
-        assert_eq!(apps.amount(), 0.5);
-        assert!(apps.unsaved);
-        apps.load(dir.file("recovered.json"));
-        apps.key(VK_RETURN);
-        let mut recovered = App::default();
-        recovered.load(apps.file.clone());
-        assert!(!recovered.locked && !apps.unsaved);
-        assert_eq!(recovered.amount(), 1.0);
-    }
-
-    #[test]
-    fn legacy_wallet_schema_and_invalid_preset_fallbacks() {
-        let dir = Fixture::new();
-        let mut app = App::default();
-        let file = dir.file("simulated-legacy.json");
         fs::write(
-            &file,
-            "\u{feff}{\"positions\":{\"token\":{\"costSol\":0.125,\"symbol\":\"OLD\",\"units\":12.5}},\"quickBuy\":3,\"quickSell\":2.0,\"sol\":2,\"usd\":675.25}",
+            dir.file("paper.json"),
+            r#"{"positions":{"token":{"costSol":0.125,"symbol":"OLD","units":12.5}},"quickBuy":3,"quickSell":2.0,"sol":2,"usd":675.25}"#,
         ).unwrap();
-        app.load(file.clone());
-        assert!(!app.locked);
-        assert_eq!((app.wallet.usd, app.wallet.sol), (675.25, 2.0));
-        assert_eq!(app.wallet.positions["token"].cost_sol, 0.125);
+        let mut app = App::default();
+        let bridge = bind_new(&mut app, &dir);
         assert_eq!((app.bid, app.ask), (3, 3));
-        assert!(app.commit(None));
-        let data: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-        assert_eq!(data["positions"]["token"]["symbol"], "OLD");
-        assert_eq!(data["positions"]["token"]["costSol"], 0.125);
-        assert_eq!(data["quickBuy"], 3);
-        assert_eq!(data["quickSell"], 3);
+        assert_eq!(app.wallet.sol, 0.0);
+        assert!(app.wallet.positions.is_empty());
 
-        fs::write(&file, r#"{"positions":{},"sol":0,"usd":-1}"#).unwrap();
-        app.load(file.clone());
-        assert!(app.locked);
-        assert_eq!(app.wallet.usd, 675.25);
+        fs::create_dir(dir.file("settings.json.tmp")).unwrap();
+        app.bid = 4;
         assert!(!app.commit(None));
-        assert_eq!(
-            fs::read_to_string(&file).unwrap(),
-            r#"{"positions":{},"sol":0,"usd":-1}"#
-        );
+        assert!(app.unsaved);
+        assert_eq!(app.amount(), 0.5);
+        fs::remove_dir(dir.file("settings.json.tmp")).unwrap();
+        assert!(app.commit(None));
+        assert!(!app.unsaved);
+        let data: Value =
+            serde_json::from_slice(&fs::read(dir.file("settings.json")).unwrap()).unwrap();
+        assert_eq!(data, serde_json::json!({"quickBuy": 4, "quickSell": 3}));
+
+        let mut restored = App::default();
+        restored.bind(dir.0.clone(), bridge);
+        assert_eq!((restored.bid, restored.ask), (4, 3));
+        restored.apply_story(Some((2, b"invalid snapshot".to_vec())));
+        assert!(restored.locked);
+        assert_eq!(restored.amount(), 0.5);
+        restored.apply_story(Some((3, Vec::new())));
+        assert!(!restored.locked);
+        assert!(restored.wallet.positions.is_empty());
+        assert_eq!(restored.amount(), 0.5);
     }
 
     #[test]
     fn history_legacy_partial_sale_and_reload() {
-        let old = serde_json::json!({"usd": 0, "sol": 5, "positions": {}});
+        let old = serde_json::json!({"sol": 5, "positions": {}});
         let mut ledger = Ledger::from_json(&old).unwrap();
         assert_eq!(ledger.realized_sol, 0.0);
         assert!(ledger.history.is_empty());
@@ -1064,9 +1130,9 @@ mod tests {
         assert!((sale.pnl_sol - (sale.sol - 3.5 / 4.)).abs() < 1e-12);
         assert_eq!(ledger.realized_sol, sale.pnl_sol);
         let dir = Fixture::new();
-        let file = dir.file("history.json");
-        save_wallet(&file, &ledger, 0, 0).unwrap();
-        let (mut restored, mut data) = read_wallet(&file).unwrap();
+        let bytes = crate::snapshot::encode(&dir.0, &ledger).unwrap();
+        let mut restored = crate::snapshot::decode(&dir.0, &bytes).unwrap();
+        let mut data = serde_json::to_value(&ledger).unwrap();
         assert_eq!(restored.history, ledger.history);
         assert_eq!(restored.realized_sol, ledger.realized_sol);
         assert!(restored.trade(false, "a", "AAA", 1., 0.01, 1e6, 100.));
@@ -1081,7 +1147,7 @@ mod tests {
     #[test]
     fn history_rollover_preserves_lifetime_realized_total() {
         let mut ledger = Ledger::default();
-        assert!(ledger.exchange(true, 1., 100.));
+        ledger.sol = 10.;
         for n in 0..=HISTORY_LIMIT / 2 {
             let mint = n.to_string();
             assert!(ledger.trade(true, &mint, "COIN", 0.01, 1., 1e6, 100.));
