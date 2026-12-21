@@ -5,6 +5,7 @@
 #endif
 #include <windows.h>
 #include <winhttp.h>
+#include "diagnostics.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -142,6 +143,7 @@ struct Transfer {
     explicit Transfer(HINTERNET handle) : request(handle) {}
     ~Transfer() {
         if (request) WinHttpCloseHandle(request);
+        // WinHTTP can still access the buffer and context until its final callback.
         if (attached) WaitForSingleObject(closed.value, INFINITE);
     }
 
@@ -185,6 +187,7 @@ inline std::string download(Provider& provider, const std::wstring& path,
                             const NetworkOperation& operation, const wchar_t* headers,
                             std::size_t limit, std::wstring* redirect = nullptr) {
     if (!operation.active() || !provider.ready()) return {};
+    PD_DEV_ONLY(dev::HttpTrace trace{provider.host};)
     static const HttpHandle session{
         WinHttpOpen(L"PumpDump/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC)
@@ -216,6 +219,7 @@ inline std::string download(Provider& provider, const std::wstring& path,
     if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                              WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
                              WINHTTP_NO_HEADER_INDEX)) return {};
+    PD_DEV_ONLY(trace.status=status;)
     if (status == 429) provider.throttle(request);
     if (redirect && status >= 300 && status < 400) {
         wchar_t target[512]{};
@@ -230,7 +234,10 @@ inline std::string download(Provider& provider, const std::wstring& path,
         if (!transfer.wait(WinHttpReadData(request, transfer.buffer, sizeof(transfer.buffer), nullptr),
                            WINHTTP_CALLBACK_STATUS_READ_COMPLETE, operation, deadline)) return {};
         const auto received = transfer.bytes.load();
-        if (received == 0) return body;
+        if (received == 0) {
+            PD_DEV_ONLY(trace.complete=true;trace.bytes=body.size();)
+            return body;
+        }
         if (body.size() + received > limit) return {};
         body.append(transfer.buffer, received);
     }
@@ -362,6 +369,7 @@ inline std::vector<Coin> list() {
     std::stable_sort(coins.begin(), coins.end(), [](const Coin& a, const Coin& b) {
         return a.cap > b.cap;
     });
+    if (!operation.active()) return {};
     return coins;
 }
 

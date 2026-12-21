@@ -213,13 +213,13 @@ struct View{
         }
         f.requestIcons(std::move(visible));
         bool pending=f.order||f.result;
-        S info=a.locked?"Save unreadable · locked":pending?"Order pending…":now()<a.until?a.notice:
+        S info=a.locked?"Storage locked · settings in RAM":pending?"Order pending…":now()<a.until?a.notice:a.unsaved?"Settings in memory only":
             a.detail&&f.quoteFailed?"Price unavailable · retrying":
             f.rateFailed?"SOL/USD offline · trades paused":
             !a.detail&&a.tab==2?(a.profileRow==0?"Enter  ·  Switch section":a.profileRow==3?"Enter  ·  Exchange":"Enter  ·  Change value"):
             a.detail?"↑ ↓  Size      ← →  Side      Enter  Trade":
             f.listFailed?"Market unavailable · retrying":!f.listAt?"Updating quotes…":a.tab?"Open a position to sell":"";
-        label(info,7,599,346,14,(f.rateFailed||f.quoteFailed||a.locked)?red:muted,true,1);
+        label(info,7,599,346,14,(f.rateFailed||f.quoteFailed||a.locked||a.unsaved)?red:muted,true,1);
         nav(a.tab);
     }
 };

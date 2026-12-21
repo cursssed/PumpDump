@@ -19,6 +19,7 @@
 Run from the project root using LLVM-MinGW on PATH.
 
 - bash build.sh builds the release DLL.
+- bash build.sh dev builds only PumpDump.dev.dll with bounded local diagnostics. Do not ship both variants in the same mods folder.
 - bash build.sh test checks arithmetic, DLL startup, rendering, keys, persistence and the dump scenario. It builds the line-oriented QA sandbox.
 - bash build.sh live checks public endpoints. Record which provider paths ran.
 - llvm-objdump -p build/PumpDump.dll checks imports.

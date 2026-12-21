@@ -77,5 +77,26 @@ int main(int argc,char**){
     f.icons[c.mint]=Pixels(9216);
     a.visible(false);assert(!f.order&&!f.active&&f.icons.empty()&&f.wanted.empty());
     a.visible(true);a.key(VK_RETURN);assert(!f.order);
+    // A folder occupying the temporary file path forces a real open failure.
+    App blocked;
+    blocked.visible(true);
+    blocked.file="build/readonly-fixture.json";
+    std::filesystem::create_directories("build/readonly-fixture.json.tmp");
+    blocked.feed.rate=100;blocked.feed.rateAt=now();
+    blocked.key(VK_LEFT);blocked.key(VK_RETURN);blocked.key(VK_DOWN);
+    blocked.key(VK_RETURN);
+    assert(blocked.amount()==.25&&blocked.unsaved);
+    blocked.key(VK_UP);blocked.key(VK_RETURN);blocked.key(VK_UP);blocked.key(VK_RETURN);
+    assert(blocked.wallet.usd==1000&&blocked.wallet.sol==0);
+    blocked.locked=true;
+    blocked.key(VK_RIGHT);assert(blocked.tab==0);
+    blocked.key(VK_LEFT);blocked.key(VK_RETURN);blocked.key(VK_DOWN);blocked.key(VK_RETURN);
+    assert(blocked.amount()==.5&&blocked.unsaved);
+    blocked.locked=false;
+    blocked.file="build/recovered.json";
+    blocked.key(VK_RETURN);
+    App recovered;recovered.load(blocked.file);
+    assert(!blocked.unsaved&&recovered.amount()==1);
+    puts("Storage failure, arrow navigation and recovery passed");
     puts("Rendering, navigation, presets, offline, cancellation, cache and dump passed");
 }

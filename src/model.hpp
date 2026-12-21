@@ -11,7 +11,7 @@ struct App {
     std::filesystem::path file;
     bool locked=false,detail=false,buy=true;
     int tab=0,index=0,size=1,profileRow=0;
-    bool presets=false, deposit=true;
+    bool presets=false, deposit=true, unsaved=false;
     int bid=2,ask=3;
     static constexpr std::array<double,9> sizes{.01,.05,.1,.25,.5,1,2,5,10};
     static constexpr std::array<int,4> percents{10,25,50,100};
@@ -38,21 +38,41 @@ struct App {
             }
         }else locked=bool(ec);
     }
-    bool commit(const Ledger& candidate){
+    bool commit(const Ledger& candidate,bool settings=false){
+        PD_DEV_ONLY(auto started=dev::Clock::now();)
+        auto fail=[&](const char* stage,unsigned code){
+            (void)stage;(void)code;
+            PD_LOG("save.failed kind=%s stage=%s error=%u ms=%.2f",settings?"preset":"wallet",stage,code,dev::ms(started));
+            if(settings)unsaved=true;
+            say(settings?"Settings kept in memory":"Save failed - cancelled");
+            return false;
+        };
+        if(locked||file.empty())return fail("unavailable",0);
         auto temp=file;temp+=L".tmp";
         std::ofstream out(temp,std::ios::binary|std::ios::trunc);
         auto json=nlohmann::json::parse(candidate.serialize());
         json["quickBuy"]=bid;json["quickSell"]=ask;
-        out<<json.dump();out.close();
-        if(!out||!MoveFileExW(temp.c_str(),file.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){
-            say("Save failed - cancelled");return false;
+        if(!out)return fail("open_errno",errno);
+        auto bytes=json.dump();
+        out<<bytes;out.close();
+        if(!out)return fail("write_errno",errno);
+        {
+            std::ifstream check(temp,std::ios::binary);
+            std::string readback((std::istreambuf_iterator<char>(check)),{});
+            if(!check||readback!=bytes)return fail("verify",0);
         }
-        wallet=candidate;return true;
+        if(!MoveFileExW(temp.c_str(),file.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
+            return fail("replace_win32",GetLastError());
+        PD_LOG("save.ok kind=%s ms=%.2f",settings?"preset":"wallet",dev::ms(started));
+        unsaved=false;
+        if(!settings)wallet=candidate;
+        return true;
     }
     void finish(){
         if(!feed.result)return;
         auto [o,c]=*feed.result;
         feed.result.reset();
+        PD_LOG("order.response age_ms=%llu",now()-o.time);
         Ledger candidate=wallet;
         if(locked||!fresh()||now()-o.time>15000||c.mint!=o.mint||!(c.price>0)){
             say("Quote expired - cancelled");return;
@@ -61,6 +81,7 @@ struct App {
             say("No fill - check liquidity");return;
         }
         if(commit(candidate)){
+            PD_LOG("order.filled age_ms=%llu",now()-o.time);
             double delta=c.price/o.reference-1;
             say(delta<-.15?(o.buy?"Caught the dump!":"Late exit - dumped!"):(o.buy?"Bought ":"Sold ")+o.symbol);
         }
@@ -80,10 +101,9 @@ struct App {
         feed.visible(show);
     }
     void setPreset(int delta){
-        int prevBuy=bid,prevSell=ask;
         if(buy)bid=(bid+delta+int(sizes.size()))%int(sizes.size());
         else ask=(ask+delta+4)%4;
-        if(locked||!commit(wallet)){bid=prevBuy;ask=prevSell;}
+        commit(wallet,true);
     }
     void key(int k){
         if(k==VK_BACK||k==VK_ESCAPE){
@@ -130,6 +150,7 @@ struct App {
             say(buy?"Get SOL in Profile":"No position");return;
         }
         double part=buy?amount()/wallet.sol:percents[ask]/100.;
+        PD_LOG("order.queued side=%s",buy?"buy":"sell");
         feed.order=Order{c.mint,c.symbol,buy,part,c.price,now()};
     }
 };

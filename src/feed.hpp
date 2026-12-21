@@ -37,6 +37,8 @@ struct Feed {
 
     void visible(bool show){
         if(show==active)return;
+        PD_LOG("overlay visible=%d cancel_pending=%d",int(show),int(!show&&(order||result)));
+        PD_DEV_ONLY(if(!show){dev::frames.flush();dev::frames.previous={};})
         active=show;
         ++session;
         network.enable(show);
@@ -63,9 +65,11 @@ struct Feed {
             auto id=*std::find_if(wanted.begin(),wanted.end(),[&](auto& s){return !icons.contains(s);});
             unsigned ver=session;
             guard.unlock();
+            PD_DEV_ONLY(auto started=dev::Clock::now();)
             Pixels pixels;
             try{pixels=fetchIcon(id);}catch(...){}
             guard.lock();
+            PD_LOG("icon ok=%d ms=%.2f cached=%zu wanted=%zu",int(!pixels.empty()),dev::ms(started),icons.size(),wanted.size());
             if(active&&session==ver&&wanted.contains(id))icons.emplace(id,std::move(pixels));
             wake.wait_for(guard,std::chrono::milliseconds(230),[&]{return !active;});
         }
@@ -114,6 +118,9 @@ struct Feed {
             guard.lock();
             if(!active||session!=ver)continue;
             Ms end=now();
+            PD_LOG("feed kind=%s ms=%llu ok=%d rows=%zu tracked=%zu",
+                fill?"fill":detail?"quote":fx?"rate":"list",end-t,
+                int(detail?c.mint==id:fx?r>0:!data.empty()),data.size(),latest.size());
             nextRequest=end+400;
             if(detail){
                 if(id==focus){
