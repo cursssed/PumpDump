@@ -1,0 +1,3 @@
+CONTRIBUTING.md -text
+VODKA-LICENSE -text
+build.sh text eol=lf
