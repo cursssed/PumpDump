@@ -145,7 +145,9 @@ struct Target {
     id: i32,
     entity: [u64; 2],
     original: Option<i32>,
-    attached_at: Option<Instant>,
+    attached: bool,
+    #[cfg(feature = "dev")]
+    reported_pending: bool,
     confirmed: bool,
     draws: u8,
     last_frame: Option<u64>,
@@ -218,7 +220,9 @@ impl Handset {
                 id,
                 entity,
                 original: None,
-                attached_at: None,
+                attached: false,
+                #[cfg(feature = "dev")]
+                reported_pending: false,
                 confirmed: false,
                 draws: 0,
                 last_frame: None,
@@ -236,11 +240,30 @@ impl Handset {
             return true;
         }
         if target.draws == WARM_DRAWS {
-            if let Some(attached_at) = target.attached_at {
-                if natives.screen(entity) == Some(target.id) {
-                    target.confirmed = true;
-                } else if target.confirmed || now.duration_since(attached_at) >= OPEN_GRACE {
+            if target.attached {
+                // HUD can keep returning the stock ID while the custom screen is visible.
+                // Only a transition away from a confirmed target proves ownership was lost.
+                let current = natives.screen(entity);
+                if current == Some(target.id) {
+                    if !target.confirmed {
+                        diag!("phone.screen confirmed id={}", target.id);
+                        target.confirmed = true;
+                    }
+                } else if target.confirmed {
+                    diag!(
+                        "phone.screen lost expected={} current={current:?}",
+                        target.id
+                    );
                     return false;
+                } else {
+                    #[cfg(feature = "dev")]
+                    if !target.reported_pending {
+                        diag!(
+                            "phone.screen pending expected={} current={current:?}",
+                            target.id
+                        );
+                        target.reported_pending = true;
+                    }
                 }
             } else {
                 let Some(original) = natives
@@ -250,8 +273,12 @@ impl Handset {
                     return false;
                 };
                 target.original = Some(original);
-                target.attached_at = Some(now);
-                if !natives.attach(entity, target.id) {
+                diag!(
+                    "phone.screen attach original={original} requested={}",
+                    target.id
+                );
+                target.attached = natives.attach(entity, target.id);
+                if !target.attached {
                     return false;
                 }
             }
@@ -464,6 +491,40 @@ mod tests {
         assert_eq!(count(DEALLOCATE_TARGET), 1);
         assert!(count(DISABLE_CONTROL) >= BLOCKED_CONTROLS.len());
         assert!(unsafe { handset.close(ptr::from_ref(&host).cast()) });
+    }
+
+    #[test]
+    fn stale_screen_readback_survives_timeout_then_detects_takeover() {
+        let game = RefCell::new(Game {
+            screen: 5,
+            ..Game::default()
+        });
+        let host = host(&game);
+        let natives = unsafe { Natives::from_host(ptr::from_ref(&host).cast()) }.unwrap();
+        let mut handset = Handset::default();
+        let now = Instant::now();
+        for frame in 0..8 {
+            game.borrow_mut().frame = frame;
+            assert!(handset.draw_at(&natives, 7, "screen", now + Duration::from_secs(frame)));
+        }
+        assert_eq!(
+            game.borrow()
+                .calls
+                .iter()
+                .filter(|(h, _)| *h == SET_TARGET)
+                .count(),
+            1
+        );
+        let later = now + Duration::from_secs(8);
+        game.borrow_mut().frame = 8;
+        game.borrow_mut().screen = 6;
+        assert!(handset.draw_at(&natives, 7, "screen", later));
+        game.borrow_mut().frame = 9;
+        game.borrow_mut().screen = 9;
+        assert!(!handset.draw_at(&natives, 7, "screen", later));
+        assert!(!handset.close_at(&natives, later));
+        assert!(handset.close_at(&natives, later + SETTLE));
+        assert_eq!(game.borrow().pending_screen, Some(6));
     }
 
     #[test]

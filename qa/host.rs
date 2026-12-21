@@ -41,7 +41,7 @@ unsafe extern "C" fn add(_: usize, _: *const u8, label: *const i8, key: u64, id:
     7
 }
 unsafe extern "C" fn open(_: usize, out: *mut i32) -> i32 {
-    *out = (FRAME.load(SeqCst) < 100) as i32;
+    *out = (FRAME.load(SeqCst) < 225) as i32;
     0
 }
 unsafe extern "C" fn poll(_: usize, id: u32, out: *mut u32) -> i32 {
@@ -86,7 +86,8 @@ unsafe extern "C" fn invoke(_: usize, h: u64, call: *mut u64) -> i32 {
         0xC9C4698B309482AE | 0x6DEF2C9A2589560C => 8,
         0xD1F0E9882BD42914 => 1,
         0x1C97BB4B57671734 => 6,
-        0x05DB53CE80F94EE6 => TARGET.load(SeqCst) as u64,
+        // Simulate a visible swap with stale HUD readback for the whole session.
+        0x05DB53CE80F94EE6 => 5,
         0x8322B5196D98C143 => {
             TARGET.store(*args.add(3) as usize, SeqCst);
             1
@@ -139,11 +140,11 @@ fn main() {
         let mut info = [0usize; 7];
         assert_eq!(init(host.as_ptr(), info.as_mut_ptr()), 0);
         let tick: unsafe extern "C" fn(usize, f64) = transmute(TICK.load(SeqCst));
-        for i in 0..145 {
+        for i in 0..275 {
             FRAME.store(i, SeqCst);
             tick(0, 0.016);
             std::thread::sleep(std::time::Duration::from_millis(16));
-            if i == 90 {
+            if i == 215 {
                 assert_eq!(TARGET.load(SeqCst), 6);
             }
         }
