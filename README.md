@@ -1,65 +1,70 @@
 # Pump Dump
 
-Симулятор торговли мемкоинами Pump.fun и PumpSwap в игровом телефоне GTA VI. Котировки реальные, сделки виртуальные. На старте у вас $1 000 и 0 SOL. Баланс хранится отдельно от BuckMe. Кошелёк Solana и ключи API не нужны.
+Trade Pump.fun and PumpSwap memecoins on the GTA VI in-game phone. Pump Dump uses live market quotes and simulates every trade locally. You start with $1,000 and 0 SOL in a separate account. Your BuckMe balance stays untouched. No Solana wallet or API keys are required.
 
-## Зависимости
+## Requirements
 
-- Windows x64, [VODKA](https://github.com/skuza-oss/vodka) и профиль игры `1.0.2.1`.
-- [VISE 0.9.5 для Windows x64](https://github.com/letilav0/VISE/releases/tag/v0.9.5) с GameUI. Для обновления котировок нужен интернет.
+- Windows x64, [VODKA](https://github.com/skuza-oss/vodka) and game profile `1.0.2.1`.
+- [VISE 0.9.5 for Windows x64](https://github.com/letilav0/VISE/releases/tag/v0.9.5) with GameUI enabled.
+- Internet access for price updates.
 
-## Установка и обновление
+## Installation
 
-1. Полностью закройте игру. Если VISE уже установлен и работает, переходите к шагу 3.
-2. Распакуйте **VISE Runner Bundle** и запустите `Install-VISE.cmd`. Выберите **Install / Update VISE** и папку с тем `vodka.exe`, который запускает лаунчер. В меню тренеров можно выбрать **None**. Оставьте `xinput1_4.dll` из комплекта VISE рядом с `vodka.exe`.
-3. Уберите старые копии Pump Dump из `mods` и `plugins`. Скопируйте **один файл** в `plugins` рядом с `vodka.exe` — `PumpDump.asi` для игры или `PumpDump.dev.asi` для диагностики. При сборке из исходников возьмите файл из `build`. Дополнительные DLL и папка `build/qa` не нужны.
-4. Запустите игру, откройте телефон, выберите зелёно-белую капсулу **Pump Dump** и нажмите **Enter**.
+1. Exit the game completely. If VISE already works, skip to step 3.
+2. Extract the **VISE Runner Bundle** and run `Install-VISE.cmd`. Choose **Install / Update VISE** and select the folder containing the `vodka.exe` your launcher uses. Choose **None** if you don't need a trainer. Keep the bundled `xinput1_4.dll` next to `vodka.exe`.
+3. Remove any old copies of Pump Dump from `mods` and `plugins`. Copy only **`PumpDump.asi`** into the `plugins` folder next to `vodka.exe`.
+4. Launch the game, open the phone, select the green-and-white **Pump Dump** capsule and press **Enter**.
 
-## Решение проблем
+## Troubleshooting
 
-| Что происходит | Что сделать |
+| Problem | What to do |
 |---|---|
-| Иконки нет | Нажмите ↓ на нижнем ряду телефона, чтобы проверить следующую страницу. В свежем `vise.log` рядом с `vodka.exe` найдите `loaded plugin 'PumpDump.asi'` или `loaded plugin 'PumpDump.dev.asi'`. Если строки нет, проверьте папку запущенного VODKA и путь `plugins_dir`, если он задан в `vise.ini`. |
-| `vise.log` отсутствует или не обновляется | Проверьте, что рядом с `vodka.exe` лежат `xinput1_4.dll` и `vise_core.dll` из VISE. В `Program Files` у VISE может не быть прав на запись. Закройте игру и для проверки запустите `vodka.exe` через **Запуск от имени администратора**. На проверенной установке в `Program Files` после этого VISE загрузил плагины и иконка Pump Dump появилась. Чтобы запускать игру с обычными правами, закройте её и в свойствах `vise.log` на вкладке **Безопасность** разрешите своей учётной записи запись только в этот файл. Затем проверьте обычный запуск. |
-| Через 2–3 секунды открывается меню телефона | Обновите Pump Dump до 0.3.1 или новее. В 0.3.1 убран таймер, который закрывал приложение при задержке подтверждения экрана. Если проблема осталась, установите dev-сборку и проверьте события `phone.screen` и `phone.handset draw_failed` в [журнале](#диагностика-на-игровом-стенде). |
-| `Offline`, `SOL/USD offline` или `Last known` | Оставьте приложение открытым и проверьте подключение. Мод сам повторит запросы. Для обновления цены откройте карточку монеты. Доступ к сайту Pump.fun не требуется. |
-| `Storage locked` или настройки сбрасываются | Закройте игру, сделайте копию `%LOCALAPPDATA%PumpDumppaper.json` и проверьте права на запись в эту папку. Если файл повреждён, восстановите его из копии. Перенос файла из папки без восстановления создаст новый счёт при следующем запуске. |
-| Нет журнала Pump Dump | Только `PumpDump.dev.asi` пишет в `%LOCALAPPDATA%PumpDumpPumpDump.dev.log`. Переименование обычной сборки не включает диагностику. |
+| The icon is missing | Press ↓ on the bottom row to check the next page. Look for `loaded plugin 'PumpDump.asi'` in the latest `vise.log` next to `vodka.exe`. If the entry is missing, check the runner folder and any `plugins_dir` override in `vise.ini`. |
+| `vise.log` is missing or out of date | Check that the VISE copies of `xinput1_4.dll` and `vise_core.dll` are next to `vodka.exe`. If VODKA is in `Program Files`, exit the game, right-click `vodka.exe` and select **Run as administrator** for a test launch. For normal launches, grant your account write access to `vise.log` alone under **Properties → Security**. |
+| The app shows `Offline`, `SOL/USD offline` or `Last known` | Check your connection and keep the app open while it retries. Open a coin to refresh its price. Direct access to the Pump.fun website is optional. |
+| You see `Storage locked` or settings reset | Exit the game, back up `%LOCALAPPDATA%\PumpDump\paper.json` and check write access to its folder. Restore a known good backup if the file is corrupt. Moving the file away without restoring a copy starts a fresh account on the next launch. |
 
-## Первый обмен и управление
+## First trade and controls
 
-Из Coins нажмите ←, чтобы открыть Profile. На вкладке SOL wallet нажмите ↑ для перехода к кнопке Get и Enter для обмена 25% долларов на SOL. Нажмите → для возврата к списку. Выберите монету и откройте её клавишей Enter.
+From **Coins**, press ← to open **Profile**. In **SOL wallet**, press ↑ to select **Get**, then **Enter** to exchange 25% of your starting dollars for SOL. Press → to return to the list. Select a coin and press **Enter** to open its chart.
 
-| Экран | ← → | ↑ ↓ | Enter |
+| Screen | ← → | ↑ ↓ | Enter |
 |---|---|---|---|
-| Coins / Portfolio | Вкладки | Выбор монеты | Открыть график |
-| Карточка | Купить / продать | Размер выбранного ордера | Отправить заявку |
-| Profile | Нижние вкладки | Выбор строки | Изменить значение либо выполнить действие |
+| Coins / Portfolio | Switch tabs | Select a coin | Open chart |
+| Coin chart | Choose Buy or Sell | Change order size | Submit order |
+| Profile | Switch bottom tabs | Select a row | Change value or activate button |
 
-В профиле выберите верхний переключатель и нажмите Enter, чтобы перейти между SOL wallet и Quick orders. В кошельке Enter меняет направление и процент в выбранной строке. Обмен выполняется только кнопкой Get. В Quick orders заранее укажите сумму покупки от 0,01 до 10 SOL из девяти вариантов и долю продажи 10, 25, 50 или 100%. Настройки сохраняются автоматически. В карточке Enter сразу отправляет показанный ордер. Изменения размера стрелками также сохраняются.
+In **Profile**, select the top switch and press **Enter** to toggle between **SOL wallet** and **Quick orders**. In the wallet, press **Enter** on the direction or percentage row to change it. Only **Get** executes the exchange.
 
-Backspace или Esc возвращает из карточки, а на верхнем уровне закрывает приложение. Закрытие приложения или телефона отменяет незавершённую заявку без списания. Возврат из карточки в список оставляет заявку в обработке.
+**Quick orders** offers nine buy sizes from 0.01 to 10 SOL and sell sizes of 10%, 25%, 50% or 100% of your position. Changes here and on the chart save automatically. On the chart, **Enter** immediately submits the displayed order.
 
-## Как исполняются заявки
+**Backspace** or **Esc** returns from a chart to the list and closes the app from a top-level screen. Returning to the list keeps a pending order active. Closing the app or phone cancels any unfilled order without charging your account.
 
-- Покупка списывает заранее выбранное количество SOL. Продажа списывает долю токенов. Через 1,5 секунды или позже мод запрашивает цену повторно. При резком падении можно потерять почти всю позицию. Искусственных обвалов в реальном потоке нет.
-- Симуляция использует комиссию 0,3% и модель постоянного произведения с половиной опубликованной ликвидности на каждой стороне. Это приближение для обоих этапов жизни монеты. Точная кривая конкретного контракта и воздействие на реальный пул не моделируются.
-- При отсутствии ликвидности сделка отклоняется. Заявка старше 15 секунд отменяется. Для отправки нужна цена не старше 20 секунд и курс SOL/USD не старше 150 секунд по времени получения. Источник может кэшировать данные.
-- Portfolio показывает оценку позиции по последней цене и изменение относительно себестоимости в SOL. Откройте устаревшую позицию для обновления. График хранит до 100 полученных цен в памяти. Расстояние между точками соответствует порядку запросов.
-- Один профиль на пользователя Windows хранится в `%LOCALAPPDATA%PumpDumppaper.json`. Сохранение заменяется через временный файл после успешной операции. При ошибке чтения обмен блокируется. Для сброса перенесите файл в резервную папку при закрытой игре.
+## Order execution
 
-## Данные и выбор реализации
+- A buy spends the selected amount of SOL. A sell uses the selected fraction of your tokens. The app requests a new quote after at least 1.5 seconds. A sudden price drop can wipe out most of a position. The live feed never adds artificial crashes.
+- The simulation applies a 0.3% fee and a constant-product model with half the reported liquidity on each side. This approximates both stages of a coin's lifecycle. It does not reproduce each contract's bonding curve or affect real pools.
+- Orders require liquidity, a token quote received within 20 seconds and a SOL/USD rate received within 150 seconds. Providers may cache responses. Unfilled orders expire after 15 seconds.
+- **Portfolio** values positions at the latest price and shows changes against the cost basis in SOL. Open a stale position to refresh it. The chart keeps up to 100 prices in memory, spaced by request order.
+- Each Windows user has one profile at `%LOCALAPPDATA%\PumpDump\paper.json`. Saves use a temporary file before replacing the profile. A read error locks trading. To reset the account, move the file to a backup folder while the game is closed.
 
-Котировки и список пулов Pump.fun / PumpSwap запрашиваются через [DEX Screener](https://docs.dexscreener.com/api/reference), резервный источник — [GeckoTerminal](https://api.geckoterminal.com/docs/index.html). Выборка ограничена результатами поиска, полнота списка запусков не гарантируется. Для PumpSwap при поиске используется окончание адреса pump. Логотипы запрашиваются у CDN DEX Screener только для видимых строк. Кэш ограничен пятью значками в памяти. При отсутствии изображения показывается сокращённый тикер.
+## Market data
 
-Курс SOL/USD обновляется примерно раз в минуту через Coinbase, затем Kraken и CoinGecko при сбое. Общий список обновляется примерно раз в 45 секунд. В карточке фоновая загрузка списка приостанавливается, монета обновляется примерно раз в 3 секунды. Один рабочий поток обслуживает заявки прежде фоновых обновлений. Значки загружаются отдельно. Ответ 429 включает паузу для провайдера по Retry-After.
+[DEX Screener](https://docs.dexscreener.com/api/reference) supplies Pump.fun and PumpSwap pools and quotes, with [GeckoTerminal](https://api.geckoterminal.com/docs/index.html) as a fallback. Search results cover a subset of launches. PumpSwap discovery uses the `pump` address suffix. The app fetches visible logos from the DEX Screener CDN, keeps up to five in memory and shows a shortened ticker when an image is unavailable.
 
-Мод опрашивает API, пока приложение открыто на телефоне. При закрытии запросы прерываются, кэш значков очищается. После возврата мод дожидается новых данных. При первом запуске до получения ответа видна анимация загрузки. Если источники недоступны, мод показывает статус и повторяет запросы, сохраняя локальный портфель. Старые оценки подписаны Last known. Прямой доступ к сайту Pump.fun не требуется.
+SOL/USD updates roughly once a minute through Coinbase, with Kraken and CoinGecko as fallbacks. The list refreshes about every 45 seconds. Opening a chart pauses list updates and refreshes the selected coin about every 3 seconds. The worker prioritizes orders over background refreshes. Icons load separately. HTTP 429 pauses requests to that provider according to `Retry-After`.
 
-Из трёх проектов для справки по котировкам выбран [nirholas/pump-fun-sdk](https://github.com/nirholas/pump-fun-sdk). В нём разделены bonding curve и AMM. SDK требует Node.js. [pump-stream](https://github.com/blixvip/pump-stream) ориентирован на события WebSocket, [pumpfun-api](https://github.com/no-limit-nodes/pumpfun-api) предполагает отдельный Python-сервер. Сетевой клиент использует reqwest и Tokio. Ни один из трёх пакетов не входит в сборку.
+Polling runs only while the app is open. Closing it cancels requests and clears the icon cache. On reopening, the app waits for fresh data. A loading animation appears on first launch. If providers are unreachable, the app retries, preserves your portfolio and labels stale estimates **Last known**.
 
-## Сборка и проверка
+## Development
 
-Сборка проверена на Windows x64 в Git Bash с Rust 1.100.1, целью x86_64-pc-windows-gnu и [MinGW-w64 GCC 16.2 POSIX SEH MSVCRT](https://github.com/niXman/mingw-builds-binaries/releases/tag/16.2.0-rt_v14-rev1) в PATH. Используйте GNU dlltool и GNU ld из одного комплекта. При смене линкера соберите зависимости заново. Cargo.lock фиксирует версии.
+### Implementation notes
+
+[nirholas/pump-fun-sdk](https://github.com/nirholas/pump-fun-sdk) served as a reference for its separation of bonding curve and AMM quotes. The SDK requires Node.js. [pump-stream](https://github.com/blixvip/pump-stream) focuses on WebSocket events and [pumpfun-api](https://github.com/no-limit-nodes/pumpfun-api) uses a separate Python server. Pump Dump uses reqwest and Tokio directly and bundles none of these three projects.
+
+### Building and testing
+
+Tested on Windows x64 in Git Bash with Rust 1.100.1, the `x86_64-pc-windows-gnu` target and [MinGW-w64 GCC 16.2 POSIX SEH MSVCRT](https://github.com/niXman/mingw-builds-binaries/releases/tag/16.2.0-rt_v14-rev1) on PATH. Use GNU dlltool and GNU ld from the same toolchain. Rebuild dependencies after switching linkers. Cargo.lock pins dependency versions.
 
 ```bash
 bash build.sh
@@ -67,33 +72,32 @@ bash build.sh test
 bash build.sh live
 ```
 
-Команда test запускает тесты двух сборок и обе библиотеки в автономном тестовом процессе, имитирующем API VISE. Стенд открывает приложение и обращается к публичным поставщикам данных. В build/preview.png сохраняется рендер на тестовых данных. Команда live дополнительно проверяет котировки и загрузку иконок.
+The default command builds both variants. The `test` command runs unit tests for each variant and loads each plugin in a standalone VISE test host. The host opens the app and contacts public data providers. The rendering test writes a preview with sample data to `build/preview.png`. The `live` command checks quotes and icon downloads.
 
-На игровом стенде проверьте появление плитки, переключение на дисплей, работу стрелок, возврат к штатному экрану при выходе и восстановление счёта после перезапуска. В самой игре эта сборка пока не проверена.
+In game, verify the icon, screen transition, arrow keys, return to the phone menu and account persistence after a restart.
 
-## Источники
+### Developer diagnostics
 
-Регистрация и загрузка кадров используют [GameUI VISE](https://github.com/letilav0/VISE/blob/5f08670876891d680828b344b8e0f765ee5199f9/docs/ui/c-abi.md). Работа с экраном адаптирована по [Phone Kit](https://github.com/dazacode/phone-kit) от dazacode, с учётом исследований vise-trailer и Palmshift. Лицензии приведены в PHONE-KIT-LICENSE и VISE-LICENSE. CONTRIBUTING.md скопирован без изменений из [VODKA](https://github.com/skuza-oss/vodka/blob/da4549a766325faecbd58d7c0b830b1614d2b44b/CONTRIBUTING.md). Его внутренние ссылки относятся к исходному репозиторию. Лицензия исходного документа приведена в VODKA-LICENSE.
+Run `bash build.sh dev` for an optimized build with local logging. Exit the game and replace `PumpDump.asi` with `build/PumpDump.dev.asi` for the test. Install only one variant at a time. Both use the same profile.
 
-## Диагностика на игровом стенде
+1. Open Pump Dump, scroll through the list and keep a chart open for 15–20 seconds.
+2. Test the arrow keys, change the order size and close the app. Wait a second and open `%LOCALAPPDATA%\PumpDump\PumpDump.dev.log`. Timestamps use UTC. Each session starts with `dev.start`.
+3. Exit the game and restore the regular plugin. The existing log can be deleted independently of the profile.
 
-При закрытой игре оставьте в папке plugins только один вариант Pump Dump. Для диагностики установите `PumpDump.dev.asi`, для обычной игры — `PumpDump.asi`. Сборка через `bash build.sh dev` включает диагностику при той же оптимизации, что и у обычной версии. Переименование файла не переключает режим. Портфель и настройки общие.
-
-1. Запустите игру, откройте Pump Dump на телефоне, дождитесь списка. Прокрутите несколько экранов и оставьте карточку монеты открытой на 15–20 секунд.
-2. Проверьте переключение стрелками, измените размер заявки и закройте приложение. Примерно через секунду откройте `%LOCALAPPDATA%\PumpDump\PumpDump.dev.log`. Записи идут по UTC. Начало каждого сеанса отмечено dev.start.
-3. После проверки верните обычную версию. Существующий журнал останется на диске. Его можно удалить отдельно от paper.json.
-
-В журнал попадают только технические события. Запись идёт локально, без отправки отчётов. Для обмена результатами достаточно фрагмента журнала за интересующий интервал. Не прикладывайте paper.json.
-
-| Событие | Как читать |
+| Event | Meaning |
 |---|---|
-| paint.summary | Примерно каждые 5 секунд и при скрытии панели. avg_ms, p95_ms и max_ms характеризуют длительность отрисовки интерфейса. lock_max_ms показывает ожидание блокировки. gap_max_ms — интервал между началами перерисовок, обычно около 100 мс. gdi — число GDI-объектов всего процесса. |
-| paint.slow | Отдельная отрисовка дольше 33 мс. Для оценки FPS игры нужен отдельный замер. |
-| http, feed, icon | Хост, HTTP-статус, длительность, результат запроса, размер ответа или состояние кэша. Статус 0 означает отсутствие HTTP-ответа, в том числе при отмене. |
-| control, phone | Команда интерфейса при открытой панели, вкладка, строка и длительность обработки. Скрытие отмечается visible=0. |
-| order.queued, order.response, order.filled | Этапы заявки. В age_ms входит игровая задержка исполнения. |
-| storage.init, save.ok, save.failed | Состояние хранилища и время записи. При ошибке указан этап записи и код ошибки. |
+| `phone.screen` | Screen attachment, pending confirmation, confirmation or loss of the phone screen. |
+| `paint.summary` | Rendering times, lock waits, redraw intervals and process GDI count every 5 seconds and on close. |
+| `paint.slow` | A redraw took more than 33 ms. Measure game FPS separately. |
+| `http`, `feed`, `icon` | Request host, status, duration, result or cache state. Status 0 means no response, including cancellations. |
+| `control`, `phone` | Input, tab, row and processing time. `visible=0` marks closure. |
+| `order.queued`, `order.response`, `order.filled` | Order stages. `age_ms` includes the simulated execution delay. |
+| `storage.init`, `save.ok`, `save.failed` | Storage status, write time, failure stage and error code. |
 
-Журнал сбрасывается на диск примерно каждые 250 мс. При достижении 2 МиБ предыдущий файл сохраняется как PumpDump.dev.previous.log. Переполнение очереди отмечается dropped. Если папка профиля недоступна для записи, журнал может не создаться.
+Logs stay local. The log flushes roughly every 250 ms and rotates to `PumpDump.dev.previous.log` at 2 MiB. The `dropped` event indicates queue overflow. Logging requires write access to the profile folder. Keep `paper.json` private.
 
-Обе версии хранят профиль в LocalAppData независимо от каталога установки VODKA. Если запись не удалась, выбранные размеры ордеров действуют в памяти до выхода и попадут в следующее успешное сохранение. Ошибка записи баланса отменяет сделку. При недоступном или повреждённом профиле торговля блокируется, но навигация и изменение размеров работают.
+If a settings write fails, order sizes stay in memory until exit and carry over to the next successful save. If a balance write fails, the trade is canceled. An unreadable or damaged profile locks trading while navigation and order size changes remain available.
+
+## Credits
+
+App registration and frame uploads use [VISE GameUI](https://github.com/letilav0/VISE/blob/5f08670876891d680828b344b8e0f765ee5199f9/docs/ui/c-abi.md). Handset rendering adapts dazacode's [Phone Kit](https://github.com/dazacode/phone-kit) and draws on research by vise-trailer and Palmshift. See PHONE-KIT-LICENSE and VISE-LICENSE. CONTRIBUTING.md is an unchanged copy from [VODKA](https://github.com/skuza-oss/vodka/blob/da4549a766325faecbd58d7c0b830b1614d2b44b/CONTRIBUTING.md). Its internal links refer to the upstream repository. See VODKA-LICENSE for the original document's license.
