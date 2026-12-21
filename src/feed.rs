@@ -277,7 +277,11 @@ async fn quotes(app: &Shared, m: &Market, generation: u64) {
         let mut rate = 0.;
         let mut coin = None;
         if detail {
-            coin = m.quote(&id).await
+            coin = if fill {
+                m.quote_fresh(&id).await
+            } else {
+                m.quote(&id).await
+            }
         } else if fx {
             rate = m.sol_usd().await
         } else {

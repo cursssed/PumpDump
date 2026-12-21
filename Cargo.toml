@@ -1,6 +1,6 @@
 [package]
 name = "pumpdump"
-version = "0.6.1"
+version = "0.6.2"
 edition = "2021"
 [lib]
 crate-type = ["cdylib","rlib"]

@@ -65,7 +65,8 @@ impl Market {
             60 | 240 => ("hour", interval / 60),
             _ => ("minute", interval),
         };
-        let doc=self.get(&self.gecko,&format!("/api/v2/networks/solana/pools/{pool}/ohlcv/{period}?aggregate={agg}&limit=100&currency=usd&token=base")).await;
+        // History queues behind quotes and gives up quickly instead of competing with them.
+        let doc=self.get_within(&self.gecko,&format!("/api/v2/networks/solana/pools/{pool}/ohlcv/{period}?aggregate={agg}&limit=100&currency=usd&token=base"),Duration::from_secs(2)).await;
         if doc["meta"]["base"]["address"]
             .as_str()
             .is_some_and(|id| id != mint)

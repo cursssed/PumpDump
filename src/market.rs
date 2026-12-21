@@ -6,6 +6,7 @@ use reqwest::{header, redirect, Client, StatusCode};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::Cursor;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -161,16 +162,34 @@ impl Market {
     }
 }
 
+// How long a caller is willing to queue for a provider slot before giving up.
+const PATIENCE: Duration = Duration::from_secs(3);
+
 struct Provider {
     origin: &'static str,
+    // Cooldown after HTTP 429.
     retry_at: Mutex<Instant>,
+    // Earliest start of the next request. Requests reserve a slot here, so the
+    // quote, chart and list workers cannot fire at the same moment.
+    next_at: Mutex<Instant>,
+    // Minimum spacing between request starts (zero = unlimited).
+    gap: Duration,
+    // Consecutive 429s. Reset by a successful response.
+    strikes: AtomicU32,
 }
 
 impl Provider {
     fn new(origin: &'static str) -> Self {
+        Self::spaced(origin, Duration::ZERO)
+    }
+
+    fn spaced(origin: &'static str, gap: Duration) -> Self {
         Self {
             origin,
             retry_at: Mutex::new(Instant::now()),
+            next_at: Mutex::new(Instant::now()),
+            gap,
+            strikes: AtomicU32::new(0),
         }
     }
 
@@ -178,8 +197,28 @@ impl Provider {
         Instant::now() >= *self.retry_at.lock().unwrap()
     }
 
-    fn throttle(&self, retry_after: Option<&header::HeaderValue>) {
-        let delay = retry_after
+    // Reserve the next request slot. None means the provider is cooling down or
+    // the slot is further away than `patience`. Callers treat None as "no data".
+    fn reserve(&self, patience: Duration) -> Option<Instant> {
+        let now = Instant::now();
+        if now < *self.retry_at.lock().unwrap() {
+            return None;
+        }
+        let mut next = self.next_at.lock().unwrap();
+        let start = (*next).max(now);
+        if start - now > patience {
+            return None;
+        }
+        *next = start + self.gap;
+        Some(start)
+    }
+
+    fn succeeded(&self) {
+        self.strikes.store(0, Ordering::Relaxed);
+    }
+
+    fn throttle(&self, retry_after: Option<&header::HeaderValue>, what: &str) {
+        let header = retry_after
             .and_then(|value| value.to_str().ok())
             .and_then(|value| {
                 value.parse::<u64>().ok().or_else(|| {
@@ -189,11 +228,24 @@ impl Provider {
                         .ok()?;
                     Some(delay.as_secs() + u64::from(delay.subsec_nanos() != 0))
                 })
-            })
-            .unwrap_or(60);
-        let until = Instant::now() + Duration::from_secs(delay.clamp(1, 3600));
+            });
+        let delay = self.backoff(header);
+        diag!(
+            "throttle origin={} what={what} header={header:?} pause_s={delay}",
+            self.origin
+        );
+    }
+
+    // A short or missing Retry-After must not turn into a retry loop: pause for
+    // the larger of the header and a local 10, 20, 40, 80, 120 s ladder.
+    fn backoff(&self, header: Option<u64>) -> u64 {
+        let strikes = self.strikes.fetch_add(1, Ordering::Relaxed).min(5);
+        let local = (10u64 << strikes.min(4)).min(120);
+        let delay = header.unwrap_or(60).max(local).clamp(1, 3600);
+        let until = Instant::now() + Duration::from_secs(delay);
         let mut retry_at = self.retry_at.lock().unwrap();
         *retry_at = (*retry_at).max(until);
+        delay
     }
 }
 
@@ -238,6 +290,8 @@ enum Download {
 pub struct Market {
     client: Option<Client>,
     pools: Mutex<BTreeMap<String, String>>,
+    // Short-lived GeckoTerminal token documents, keyed by mint.
+    gecko_docs: Mutex<BTreeMap<String, (Instant, Value)>>,
     dex: Provider,
     jupiter: Provider,
     gecko: Provider,
@@ -263,9 +317,10 @@ impl Market {
         Self {
             client,
             pools: Mutex::default(),
-            jupiter: Provider::new("https://api.jup.ag"),
+            gecko_docs: Mutex::default(),
+            jupiter: Provider::spaced("https://api.jup.ag", Duration::from_millis(2100)),
             dex: Provider::new("https://api.dexscreener.com"),
-            gecko: Provider::new("https://api.geckoterminal.com"),
+            gecko: Provider::spaced("https://api.geckoterminal.com", Duration::from_millis(2200)),
             coinbase: Provider::new("https://api.coinbase.com"),
             kraken: Provider::new("https://api.kraken.com"),
             coingecko: Provider::new("https://api.coingecko.com"),
@@ -280,10 +335,13 @@ impl Market {
         path: &str,
         accept: &str,
         limit: usize,
+        patience: Duration,
     ) -> Option<Download> {
         let client = self.client.as_ref()?;
-        if !provider.ready() {
-            return None;
+        let start = provider.reserve(patience)?;
+        let wait = start.saturating_duration_since(Instant::now());
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
         }
         let mut trace = HttpTrace {
             origin: provider.origin,
@@ -321,7 +379,14 @@ impl Market {
             trace.status = status.as_u16();
         }
         if status == StatusCode::TOO_MANY_REQUESTS {
-            provider.throttle(response.headers().get(header::RETRY_AFTER));
+            let what = path.split('?').next().unwrap_or_default();
+            provider.throttle(
+                response.headers().get(header::RETRY_AFTER),
+                &what[..what.len().min(64)],
+            );
+        }
+        if status == StatusCode::OK {
+            provider.succeeded();
         }
         if status.is_redirection() {
             let location = response.headers().get(header::LOCATION)?.to_str().ok()?;
@@ -345,8 +410,12 @@ impl Market {
     }
 
     async fn get(&self, provider: &Provider, path: &str) -> Value {
+        self.get_within(provider, path, PATIENCE).await
+    }
+
+    async fn get_within(&self, provider: &Provider, path: &str, patience: Duration) -> Value {
         if let Some(Download::Body(body)) = self
-            .download(provider, path, "application/json", JSON_LIMIT)
+            .download(provider, path, "application/json", JSON_LIMIT, patience)
             .await
         {
             serde_json::from_slice(&body).unwrap_or_default()
@@ -540,6 +609,43 @@ impl Market {
     }
 
     pub async fn quote(&self, mint: &str) -> Option<Coin> {
+        self.quote_with(mint, false).await
+    }
+
+    // Order fills never reuse a cached GeckoTerminal document.
+    pub async fn quote_fresh(&self, mint: &str) -> Option<Coin> {
+        self.quote_with(mint, true).await
+    }
+
+    async fn gecko_doc(&self, mint: &str, fresh: bool) -> Value {
+        const TTL: Duration = Duration::from_secs(8);
+        if !fresh {
+            if let Some((at, doc)) = self.gecko_docs.lock().unwrap().get(mint) {
+                if at.elapsed() < TTL {
+                    return doc.clone();
+                }
+            }
+        }
+        let doc = self
+            .get_within(
+                &self.gecko,
+                &format!("/api/v2/networks/solana/tokens/{mint}/pools?include=base_token"),
+                if fresh {
+                    Duration::from_secs(6)
+                } else {
+                    PATIENCE
+                },
+            )
+            .await;
+        if !doc.is_null() {
+            let mut docs = self.gecko_docs.lock().unwrap();
+            docs.retain(|_, (at, _)| at.elapsed() < TTL);
+            docs.insert(mint.to_owned(), (Instant::now(), doc.clone()));
+        }
+        doc
+    }
+
+    async fn quote_with(&self, mint: &str, fresh: bool) -> Option<Coin> {
         if let Some(pair) = mint.strip_prefix("kraken:") {
             if !CRYPTO.iter().any(|a| a.0 == pair) {
                 return None;
@@ -563,12 +669,12 @@ impl Market {
         } else if let Some(c) = pair.and_then(dex_coin).filter(|c| c.liquidity > 0.) {
             return Some(c);
         }
-        let doc = self
-            .get(
-                &self.gecko,
-                &format!("/api/v2/networks/solana/tokens/{mint}/pools?include=base_token"),
-            )
-            .await;
+        diag!(
+            "quote.dex_reject reason={} stock={}",
+            dex_reject(&pairs, mint),
+            stock(mint) as u8
+        );
+        let doc = self.gecko_doc(mint, fresh).await;
         if stock(mint) {
             return confirmed_loss(mint, &pairs, &doc);
         }
@@ -608,7 +714,7 @@ impl Market {
         const ACCEPT: &str = "image/png, image/jpeg, image/webp";
         if let Some(row) = STOCKS.iter().find(|row| row.0 == mint) {
             return match self
-                .download(&self.stock_icons, row.3, ACCEPT, ICON_LIMIT)
+                .download(&self.stock_icons, row.3, ACCEPT, ICON_LIMIT, PATIENCE)
                 .await
             {
                 Some(Download::Body(data)) => decode_icon(&data).unwrap_or_default(),
@@ -616,7 +722,9 @@ impl Market {
             };
         }
         let path = format!("/tokens/solana/{mint}.png?format=png");
-        let downloaded = self.download(&self.cdn, &path, ACCEPT, ICON_LIMIT).await;
+        let downloaded = self
+            .download(&self.cdn, &path, ACCEPT, ICON_LIMIT, PATIENCE)
+            .await;
         let downloaded = match downloaded {
             Some(Download::Redirect(location)) => {
                 let allowed =
@@ -625,7 +733,10 @@ impl Market {
                     path.starts_with("/cms/images/") && path.bytes().all(|b| allowed.contains(&b))
                 });
                 match path {
-                    Some(path) => self.download(&self.cdn, path, ACCEPT, ICON_LIMIT).await,
+                    Some(path) => {
+                        self.download(&self.cdn, path, ACCEPT, ICON_LIMIT, PATIENCE)
+                            .await
+                    }
                     None => None,
                 }
             }
@@ -654,6 +765,31 @@ fn best_pair<'a>(pairs: &'a Value, mint: &str) -> Option<&'a Value> {
                 .cmp(&(liquidity(b) > 0., priority(b)))
                 .then_with(|| liquidity(a).total_cmp(&liquidity(b)))
         })
+}
+
+// Why the DEX Screener answer was not enough. Only written to the local log.
+fn dex_reject(pairs: &Value, mint: &str) -> &'static str {
+    let Some(list) = pairs.as_array() else {
+        return "no_response";
+    };
+    let own: Vec<&Value> = list
+        .iter()
+        .filter(|p| string(&p["chainId"]) == "solana" && string(&p["baseToken"]["address"]) == mint)
+        .collect();
+    if list.is_empty() {
+        "no_pairs"
+    } else if own.is_empty() {
+        "no_matching_pair"
+    } else if !own.iter().any(|p| number(&p["priceUsd"]) > 0.) {
+        "no_price"
+    } else if own
+        .iter()
+        .any(|p| number(&p["priceUsd"]) > 0. && p["liquidity"]["usd"].is_null())
+    {
+        "liquidity_missing"
+    } else {
+        "liquidity_zero"
+    }
 }
 
 // Never convert a network error, malformed data or a missing liquidity field into a loss.
@@ -799,6 +935,44 @@ mod tests {
         assert_eq!(rows[0].liquidity, 12.);
     }
     use super::*;
+
+    #[test]
+    fn provider_spaces_requests_and_backs_off() {
+        let p = Provider::spaced("test", Duration::from_millis(500));
+        let a = p.reserve(Duration::ZERO).unwrap();
+        // The slot is taken, so an impatient caller is refused and a patient one queues.
+        assert!(p.reserve(Duration::ZERO).is_none());
+        let b = p.reserve(Duration::from_secs(1)).unwrap();
+        assert!(b >= a + Duration::from_millis(500));
+        // A short Retry-After still yields at least the 10 s local pause, then doubles.
+        assert_eq!(p.backoff(Some(1)), 10);
+        assert!(p.reserve(Duration::from_secs(60)).is_none());
+        assert_eq!(p.backoff(Some(1)), 20);
+        assert_eq!(p.backoff(Some(300)), 300);
+        p.succeeded();
+        assert_eq!(p.backoff(None), 60);
+    }
+
+    #[test]
+    fn dex_rejection_reasons() {
+        let mint = "Mint1111111111111111111111111111111111111111";
+        let pair = |liq: serde_json::Value| {
+            serde_json::json!([{"chainId":"solana","baseToken":{"address":mint},
+                "priceUsd":"1.5","liquidity":liq}])
+        };
+        assert_eq!(dex_reject(&Value::Null, mint), "no_response");
+        assert_eq!(dex_reject(&serde_json::json!([]), mint), "no_pairs");
+        assert_eq!(
+            dex_reject(&pair(serde_json::json!({"usd":0.0})), mint),
+            "liquidity_zero"
+        );
+        assert_eq!(
+            dex_reject(&pair(serde_json::json!({})), mint),
+            "liquidity_missing"
+        );
+        let other = serde_json::json!([{"chainId":"solana","baseToken":{"address":"x"}}]);
+        assert_eq!(dex_reject(&other, mint), "no_matching_pair");
+    }
 
     #[test]
     fn zero_quote_requires_corroboration() {
