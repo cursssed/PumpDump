@@ -21,3 +21,6 @@ mod phone;
 mod runtime;
 mod snapshot;
 mod story;
+
+#[cfg(feature = "gallery")]
+pub mod gallery;

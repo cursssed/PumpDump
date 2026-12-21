@@ -261,6 +261,11 @@ impl Ledger {
     }
 }
 
+pub struct AmountEdit {
+    pub value: i64,
+    pub place: usize,
+    typing: bool,
+}
 pub struct App {
     pub feed: Feed,
     pub wallet: Ledger,
@@ -275,6 +280,8 @@ pub struct App {
     pub tab: usize,
     pub index: usize,
     pub size: usize,
+    pub exact: Option<i64>,
+    pub editor: Option<AmountEdit>,
     pub profile_row: usize,
     pub presets: bool,
     pub deposit: bool,
@@ -301,6 +308,8 @@ impl Default for App {
             tab: 0,
             index: 0,
             size: 1,
+            exact: None,
+            editor: None,
             profile_row: 0,
             presets: false,
             deposit: true,
@@ -419,6 +428,8 @@ impl App {
         self.feed.session = session;
         self.visible(active);
         self.detail = false;
+        self.editor = None;
+        self.exact = None;
         self.index = 0;
         self.profile_row = 0;
         self.receipt = None;
@@ -494,7 +505,12 @@ impl App {
         } else {
             self.wallet.sol * self.feed.rate
         };
-        let dollars = (source * self.fraction()).floor();
+        let dollars = self
+            .exact
+            .map_or_else(|| (source * self.fraction()).floor(), |n| n as f64);
+        if dollars > source || (!self.deposit && dollars > (crate::story::MAX_BANK - bank) as f64) {
+            return None;
+        }
         if !(1.0..=crate::story::MAX_BANK as f64).contains(&dollars) {
             return None;
         }
@@ -576,6 +592,9 @@ impl App {
     }
 
     pub fn visible(&mut self, show: bool) {
+        if !show {
+            self.editor = None;
+        }
         if show && !self.feed.active {
             self.profile_row = 0;
         }
@@ -594,7 +613,74 @@ impl App {
         self.commit(None);
     }
 
+    fn edit_amount(&mut self) {
+        self.editor = Some(AmountEdit {
+            value: self.exact.unwrap_or(0),
+            place: 0,
+            typing: false,
+        });
+        self.until = 0;
+        self.receipt = None;
+        self.profile_row = 1;
+    }
+    fn edit_key(&mut self, key: u16) {
+        let Some(e) = self.editor.as_mut() else {
+            return;
+        };
+        match key {
+            VK_R => self.editor = None,
+            VK_RETURN => {
+                if e.value == 0 {
+                    return;
+                }
+                self.exact = Some(e.value);
+                self.editor = None;
+                self.profile_row = 2;
+            }
+            VK_LEFT | VK_RIGHT => {
+                e.place = cycle(e.place, if key == VK_LEFT { 1 } else { -1 }, 9);
+                e.typing = false;
+            }
+            VK_UP | VK_DOWN => {
+                let unit = 10_i64.pow(e.place as u32);
+                let old = (e.value / unit) % 10;
+                let digit = (old + if key == VK_UP { 1 } else { 9 }) % 10;
+                e.value += (digit - old) * unit;
+                e.typing = false;
+            }
+            48..=57 => {
+                if !e.typing {
+                    e.value = 0;
+                }
+                if e.value < 100_000_000 {
+                    e.value = e.value * 10 + i64::from(key - 48)
+                }
+                e.place = 0;
+                e.typing = true;
+            }
+            8 => {
+                e.value /= 10;
+                e.place = 0;
+                e.typing = true;
+            }
+            _ => {}
+        }
+    }
+
     pub fn key(&mut self, key: u16) {
+        if self.editor.is_some() {
+            self.edit_key(key);
+            return;
+        }
+        if self.tab == 3 && key == VK_SPACE {
+            if self.exact.take().is_none() {
+                self.edit_amount()
+            } else {
+                self.profile_row = 1;
+                self.until = 0;
+            }
+            return;
+        }
         if key == VK_SPACE && self.tab == 0 && !self.detail && self.feed.section == 0 {
             self.feed.sort = cycle(self.feed.sort, 1, 4);
             self.index = 0;
@@ -683,7 +769,11 @@ impl App {
         if self.profile_row == 0 {
             self.deposit = !self.deposit;
         } else if self.profile_row == 1 {
-            self.size = cycle(self.size, 1, Self::PERCENTS.len());
+            if self.exact.is_some() {
+                self.edit_amount()
+            } else {
+                self.size = cycle(self.size, 1, Self::PERCENTS.len());
+            }
         } else if self.available() {
             if !self.fresh() {
                 self.say("SOL/USD unavailable");
@@ -693,7 +783,11 @@ impl App {
                 self.say(if self.bank.is_none() {
                     "BuckMe unavailable"
                 } else {
-                    "Minimum transfer $1"
+                    if self.exact.is_some() {
+                        "Check balance or bank limit"
+                    } else {
+                        "Minimum transfer $1"
+                    }
                 });
                 return;
             };
@@ -719,6 +813,10 @@ impl App {
     }
 
     fn queue_order(&mut self) {
+        if self.feed.dead.contains(&self.feed.focus) {
+            self.say("No liquidity");
+            return;
+        }
         if !self.available() {
             return;
         }

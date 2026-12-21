@@ -98,14 +98,23 @@ impl Feed {
         }
     }
     // Only a direct quote may mark a pool as exhausted or confirm recovery.
-    fn apply_quote(&mut self, c: Coin, t: u64) {
+    pub(crate) fn apply_quote(&mut self, c: Coin, t: u64) {
         if c.price == 0. && c.liquidity == 0. && !c.mint.is_empty() {
-            self.dead.insert(c.mint.clone());
+            if self.dead.insert(c.mint.clone()) {
+                if let Some(h) = self.history.get_mut(&c.mint) {
+                    h.push_back(0.);
+                    if h.len() > 100 {
+                        h.pop_front();
+                    }
+                }
+            }
             self.stamps.insert(c.mint.clone(), t);
             for list in &mut self.lists {
                 list.rows.retain(|row| row.mint != c.mint);
             }
             if let Some(old) = self.latest.get_mut(&c.mint) {
+                old.cap = 0.;
+                old.change = -100.;
                 old.price = 0.;
                 old.liquidity = 0.;
             }

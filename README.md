@@ -24,7 +24,7 @@ Trade memecoins, major cryptocurrencies and tokenized stocks on the GTA VI in-ga
 | The icon is missing | Press ↓ on the bottom row to check the next page. Look for `loaded plugin 'PumpDump.asi'` in the latest `vise.log` next to `vodka.exe`. If the entry is missing, check the runner folder and any `plugins_dir` override in `vise.ini`. |
 | `vise.log` is missing or out of date | Check that the VISE copies of `xinput1_4.dll` and `vise_core.dll` are next to `vodka.exe`. If VODKA is in `Program Files`, exit the game, right-click `vodka.exe` and select **Run as administrator** for a test launch. For normal launches, grant your account write access to `vise.log` alone under **Properties → Security**. |
 | The app shows `Offline`, `SOL/USD offline` or `Last known` | Check your connection and keep the app open while it retries. Open a coin to refresh its price. Direct access to the Pump.fun website is optional. |
-| Story account unavailable | Wait for Story Mode to finish loading. Check that VISE Save Blob is active, then reload the save under the same Windows account. Restore the matching snapshots folder if needed. |
+| Story account unavailable | Wait for Story Mode to finish loading. Check that VISE Save Blob is active, then restore the matching `wallet.key` and `snapshots` folder before reloading the save. |
 | BuckMe unavailable or transfer declined | Check your in-game bank account, available balance and SOL rate. Reopen Wallet after the bank balance refreshes. If the transfer outcome is unclear, reload a known good save before trading again. |
 | The chart only shows live quotes | The provider may be rate limited or the pool may be too new. Leave the chart open for another attempt. |
 
@@ -32,19 +32,25 @@ Trade memecoins, major cryptocurrencies and tokenized stocks on the GTA VI in-ga
 
 **Save your game after trading.** VISE includes SOL, open positions, realized P&L and trade history in the next story save. Loading an older save restores its account, even in the same slot. Pending orders are canceled and market prices refresh. Exiting before saving discards changes since the last save.
 
-Back up the story saves and `%LOCALAPPDATA%\PumpDump\snapshots` together. Large accounts use encrypted files in that folder. Keep older files for earlier saves. Windows DPAPI binds the data to your Windows profile and normally to this PC. It protects against casual editing. It cannot stop someone controlling the same Windows account.
+**Back up your story saves, `%LOCALAPPDATA%\PumpDump\wallet.key` and the entire `snapshots` folder together.** The app creates a random key on the first successful account write. New saves use XChaCha20-Poly1305. Large accounts also need their matching snapshot files. Losing the key prevents recovery. Anyone with the key can read and modify the account, so keep it private.
+
+### Moving to another PC or Wine / Proton
+
+Copy the key and snapshots to the same relative location inside the destination Windows profile or the game's Wine prefix. Preserve any existing key separately before changing profiles. New saves are independent of Windows DPAPI. The plugin is still a Windows x64 ASI and has not been verified under Wine or Proton.
+
+For an old DPAPI save, load it under the original Windows account with the updated mod, complete a trade or exchange, then save the game in a new slot. Repeat for each old save you want to move. Loading alone leaves the original encryption intact.
 
 Only order presets are shared across saves, in `%LOCALAPPDATA%\PumpDump\settings.json`. On upgrade the app can read the two presets from `paper.json`. It leaves the old file untouched and ignores its balance, positions and trades.
 
 ## Reporting an issue
 
-Every installation writes a local log. Reproduce the problem, note the time and open `%LOCALAPPDATA%\PumpDump` in File Explorer. Attach the relevant UTC lines from `PumpDump.log` or `PumpDump.previous.log` to the [bug report](.github/ISSUE_TEMPLATE/bug_report.md). Remove any personal information first. Never attach snapshots, `paper.json` or game saves. The app never uploads logs automatically.
+Every installation writes a local log. Reproduce the problem, note the time and open `%LOCALAPPDATA%\PumpDump` in File Explorer. Attach the relevant UTC lines from `PumpDump.log` or `PumpDump.previous.log` to the [bug report](.github/ISSUE_TEMPLATE/bug_report.md). Remove any personal information first. Never attach `wallet.key`, snapshots, `paper.json` or game saves. The app never uploads logs automatically.
 
 ## First trade and controls
 
 Use the **arrow keys** or **D-pad** to move. Confirm with **Shift / Enter** or **A / Cross**. Go back with **R** or **B / Circle**.
 
-1. From **Coins**, press ← to open **Wallet**. Check the BuckMe balance and SOL/USD quote. **Direction** switches between buying SOL and withdrawing to BuckMe. **Use balance** sets the percentage. Select **Get** to confirm the displayed transfer. Transfers use whole dollars, rounded down, and leave the fractional balance in place. Wallet displays a receipt for a successful withdrawal.
+1. From **Coins**, press ← to open **Wallet**. Check the BuckMe balance and SOL/USD quote. **Direction** switches between buying SOL and withdrawing to BuckMe. **Use balance** cycles through 10%, 25%, 50% and 100%. For a fixed amount, press **Space / Y / Triangle**. Type whole dollars or use ← → to choose a digit and ↑ ↓ to change it. Back cancels editing. Select applies the amount, then confirm **Get** separately to transfer it. Press **Space / Y / Triangle** again outside the editor to return to percentages. Transfers use whole dollars, rounded down, and leave the fractional balance in place. Wallet displays a receipt for a successful withdrawal.
 2. Press → to return to **Coins**. Choose a token and confirm to open its chart. Use ← → to choose **Buy** or **Sell** and ↑ ↓ to adjust the amount. Confirm to submit immediately.
 3. After a buy fills, **Open position** shows the current value and unrealized P&L in USD. The app converts your SOL cost basis at the current SOL/USD rate.
 
@@ -116,6 +122,10 @@ The exact stock mint addresses and image paths are in [STOCKS](src/market.rs). O
 ### Implementation notes
 
 [nirholas/pump-fun-sdk](https://github.com/nirholas/pump-fun-sdk) served as a reference for its separation of bonding curve and AMM quotes. The SDK requires Node.js. [pump-stream](https://github.com/blixvip/pump-stream) focuses on WebSocket events and [pumpfun-api](https://github.com/no-limit-nodes/pumpfun-api) uses a separate Python server. Pump & Dump uses reqwest and Tokio directly and bundles none of these three projects.
+
+### Offline screenshots
+
+Run `cargo run --locked --release --example gallery --features gallery` in the same build environment. The handset renderer writes sample screens to `build/screens/` and a contact sheet to `build/screens.png`. The gallery uses synthetic data and runs without the game or network access.
 
 ### Building and testing
 

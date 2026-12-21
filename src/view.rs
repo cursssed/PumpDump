@@ -815,6 +815,80 @@ impl View {
             true,
             2,
         );
+        if let Some(e) = &app.editor {
+            self.fill(15., 329., 330., 247., 22., PANEL);
+            self.label(
+                if app.deposit {
+                    "Pay from BuckMe"
+                } else {
+                    "Receive in BuckMe"
+                },
+                24.,
+                346.,
+                312.,
+                19.,
+                WHITE,
+                true,
+                1,
+            );
+            self.label(
+                "USD   ·   Whole dollars",
+                25.,
+                378.,
+                310.,
+                15.,
+                MUTED,
+                false,
+                1,
+            );
+            let digits = format!("{:09}", e.value);
+            for (i, d) in digits.chars().enumerate() {
+                let x = 33. + i as f32 * 32. + (i / 3) as f32 * 4.;
+                let on = i + e.place == 8;
+                self.fill(x, 419., 28., 46., 8., if on { MINT } else { BLACK });
+                self.label(
+                    d.to_string(),
+                    x,
+                    425.,
+                    28.,
+                    22.,
+                    if on {
+                        BLACK
+                    } else if i < 9 - e.value.to_string().len() {
+                        0x53585c
+                    } else {
+                        WHITE
+                    },
+                    true,
+                    1,
+                );
+            }
+            self.label(
+                "← →  Place     ↑ ↓  Digit     0–9  Type",
+                19.,
+                481.,
+                322.,
+                15.,
+                MUTED,
+                false,
+                1,
+            );
+            self.label(
+                if e.value == 0 {
+                    "Enter at least $1".into()
+                } else {
+                    format!("Set amount   ·   ${}", e.value)
+                },
+                21.,
+                522.,
+                318.,
+                18.,
+                if e.value == 0 { MUTED } else { MINT },
+                true,
+                1,
+            );
+            return;
+        }
         self.setting(
             329.,
             "Direction",
@@ -828,8 +902,15 @@ impl View {
         );
         self.setting(
             396.,
-            "Use balance",
-            format!("{:.0}%", app.fraction() * 100.),
+            if app.exact.is_some() {
+                "Exact USD"
+            } else {
+                "Use balance"
+            },
+            app.exact.map_or_else(
+                || format!("{:.0}%", app.fraction() * 100.),
+                |usd| format!("${usd}"),
+            ),
             app.profile_row == 1,
         );
         let quote = app.exchange_quote();
@@ -1030,7 +1111,13 @@ impl View {
                     .holders
                     .get(&coin.mint)
                     .filter(|_| !portfolio && feed.sort == 3)
-                    .map(|&n| format!("{} holders", short_num(n as f64)))
+                    .map(|&n| {
+                        if n < 1000 {
+                            format!("{n} holders")
+                        } else {
+                            format!("{} holders", short_num(n as f64))
+                        }
+                    })
                     .unwrap_or_else(|| coin.symbol.clone());
                 self.label(subtitle, 78., y + 39., 143., 16., MUTED, false, 0);
             }
@@ -1350,6 +1437,12 @@ impl View {
             );
         }
 
+        if feed.dead.contains(&coin.mint) {
+            self.fill(14., 497., 332., 71., 15., PANEL);
+            self.label("Trading paused", 14., 505., 332., 18., WHITE, true, 1);
+            self.label("No liquidity", 14., 535., 332., 15., RED, true, 1);
+            return;
+        }
         for (i, (side, accent)) in [("Buy", MINT), ("Sell", RED)].into_iter().enumerate() {
             let x = 13. + i as f32 * 169.;
             let selected = app.buy == (i == 0);
@@ -1394,7 +1487,9 @@ impl View {
 
     fn status(&self, app: &App, time: u64) {
         let feed = &app.feed;
-        let info = if app.locked && time < app.until {
+        let info = if app.editor.is_some() {
+            "Select   Apply     ·     Back   Cancel"
+        } else if app.locked && time < app.until {
             &app.notice
         } else if app.locked {
             "Story account unavailable"
@@ -1404,6 +1499,8 @@ impl View {
             &app.notice
         } else if app.unsaved {
             "Settings in memory only"
+        } else if app.detail && feed.dead.contains(&feed.focus) {
+            "Back  ·  Return to list"
         } else if app.detail && feed.quote_failed {
             "Price unavailable · retrying"
         } else if feed.rate_failed {
@@ -1417,10 +1514,10 @@ impl View {
                 "↑ ↓   Trade history"
             }
         } else if !app.detail && app.tab == 3 {
-            if app.profile_row == 2 {
-                "Select  ·  Exchange"
+            if app.exact.is_some() {
+                "Space / Y   Percent   ·   Select   Confirm"
             } else {
-                "Select  ·  Change value"
+                "Space / Y   Exact $   ·   Select   Confirm"
             }
         } else if app.detail {
             "↑ ↓  Size      ← →  Side      Select  Trade"

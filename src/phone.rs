@@ -174,6 +174,7 @@ struct Plugin {
     tile: u32,
     logo: u64,
     input: Input,
+    number_keys: [bool; 11],
     running: bool,
     closing: bool,
     frames: [u64; 3],
@@ -364,7 +365,31 @@ impl Plugin {
             }
             let _ = self.runtime.tx.send(Command::Open);
         }
-        if let Some(key) = self.input.sample(now(), foreground, pressed) {
+        let editing = self
+            .runtime
+            .editing
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let numbers = std::array::from_fn::<_, 11, _>(|i| {
+            foreground
+                && editing
+                && if i == 10 {
+                    GetAsyncKeyState(VK_BACK as i32) < 0
+                } else {
+                    GetAsyncKeyState(VK_0 as i32 + i as i32) < 0
+                        || GetAsyncKeyState(VK_NUMPAD0 as i32 + i as i32) < 0
+                }
+        });
+        let digit = if self.input.focused && foreground {
+            numbers
+                .iter()
+                .enumerate()
+                .find(|(i, on)| **on && !self.number_keys[*i])
+                .map(|(i, _)| if i == 10 { VK_BACK } else { VK_0 + i as u16 })
+        } else {
+            None
+        };
+        self.number_keys = numbers;
+        if let Some(key) = self.input.sample(now(), foreground, pressed).or(digit) {
             let _ = self.runtime.tx.send(Command::Key(key));
         }
         let output = self.runtime.slot.lock().unwrap().take();
@@ -457,6 +482,7 @@ unsafe extern "C" fn vise_plugin_init(host: *const Host, info: *mut Info) -> i32
             tile: 0,
             logo: 0,
             input: Input::default(),
+            number_keys: [false; 11],
             running: false,
             closing: false,
             frames: [0; 3],

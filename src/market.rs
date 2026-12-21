@@ -17,7 +17,7 @@ const CDN: &str = "https://cdn.dexscreener.com";
 
 // Solana addresses from the issuer's public catalog at https://xstocks.com/.
 // Never match a stock by ticker alone.
-const STOCKS: &[(&str, &str, &str, &str)] = &[
+pub(crate) const STOCKS: &[(&str, &str, &str, &str)] = &[
     (
         "XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp",
         "AAPLx",

@@ -1,4 +1,5 @@
 use crate::{feed, model::App, view};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{
     mpsc::{self, Sender},
     Arc, Mutex,
@@ -20,6 +21,7 @@ pub enum Output {
 }
 pub type Slot = Arc<Mutex<Option<Output>>>;
 pub struct Runtime {
+    pub editing: Arc<AtomicBool>,
     pub bridge: crate::story::Bridge,
     pub tx: Sender<Command>,
     pub slot: Slot,
@@ -32,6 +34,8 @@ impl Runtime {
         let out = slot.clone();
         let bridge = crate::story::Bridge::default();
         let worker_bridge = bridge.clone();
+        let editing = Arc::new(AtomicBool::new(false));
+        let edit_flag = editing.clone();
         let thread = thread::Builder::new()
             .name("PumpDump".into())
             .spawn(move || {
@@ -98,8 +102,13 @@ impl Runtime {
                             a.visible(false);
                         }
                         Some(Command::Key(k)) if active => {
+                            let numeric = k == 8 || (48..=57).contains(&k);
+                            if numeric && a.editor.is_none() {
+                                continue;
+                            }
                             let t = crate::now();
                             a.key(k);
+                            let k = if numeric { 0 } else { k };
                             diag!(
                                 "control vk={k} tab={} market={} detail={} row={} ms={}",
                                 a.tab,
@@ -111,6 +120,7 @@ impl Runtime {
                         }
                         _ => {}
                     }
+                    edit_flag.store(a.editor.is_some(), Ordering::Relaxed);
                     if !a.feed.active {
                         if active {
                             signal.send_replace(0);
@@ -159,6 +169,7 @@ impl Runtime {
         Some(Self {
             tx,
             bridge,
+            editing,
             slot,
             thread: Some(thread),
         })
