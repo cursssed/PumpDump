@@ -63,10 +63,6 @@ Open a coin, pick **Buy** or **Sell**, set the amount and confirm. The chart sho
 
 Exchange in-game BuckMe dollars for simulated SOL, and withdraw back to BuckMe whenever you want. Each story save starts with 0 SOL until you fund it.
 
-
-
-<sub>Screens are rendered offline with synthetic data. See [Offline screenshots](#offline-screenshots) to regenerate them.</sub>
-
 ---
 
 ## Why you will like it
