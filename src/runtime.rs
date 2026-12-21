@@ -53,7 +53,6 @@ impl Runtime {
                 let mut active = false;
                 let mut previous = Vec::new();
                 let mut last_paint = 0;
-                #[cfg(feature = "dev")]
                 let mut frames = crate::diagnostics::Frames::default();
                 loop {
                     let cmd = if active {
@@ -68,10 +67,8 @@ impl Runtime {
                             Err(_) => break,
                         }
                     };
-                    #[cfg(feature = "dev")]
                     let start = std::time::Instant::now();
                     let mut a = app.lock().unwrap();
-                    #[cfg(feature = "dev")]
                     let wait = start.elapsed().as_secs_f64() * 1000.;
                     let input = cmd.is_some();
                     match cmd {
@@ -85,12 +82,12 @@ impl Runtime {
                             a.visible(false);
                         }
                         Some(Command::Key(k)) if active => {
-                            #[cfg(feature = "dev")]
                             let t = crate::now();
                             a.key(k);
                             diag!(
-                                "control vk={k} tab={} detail={} row={} ms={}",
+                                "control vk={k} tab={} market={} detail={} row={} ms={}",
                                 a.tab,
+                                a.feed.section,
                                 a.detail as u8,
                                 if a.tab >= 2 { a.profile_row } else { a.index },
                                 crate::now() - t
@@ -102,7 +99,6 @@ impl Runtime {
                         if active {
                             signal.send_replace(0);
                             previous.clear();
-                            #[cfg(feature = "dev")]
                             frames.flush();
                             *out.lock().unwrap() = Some(Output::Exit);
                         }
@@ -112,8 +108,10 @@ impl Runtime {
                     // VISE draws the last uploaded texture every tick. Repaint only
                     // changed content, loading animation and the one-second age labels.
                     let time = crate::now();
-                    let loading =
-                        a.tab == 0 && !a.detail && a.feed.rows.is_empty() && !a.feed.list_failed;
+                    let loading = a.tab == 0
+                        && !a.detail
+                        && a.feed.listing().rows.is_empty()
+                        && !a.feed.listing().list_failed;
                     if !input
                         && !a.feed.dirty
                         && a.feed.result.is_none()
@@ -135,7 +133,6 @@ impl Runtime {
                         previous.clone_from(&frame);
                         *out.lock().unwrap() = Some(Output::Frame(frame));
                     }
-                    #[cfg(feature = "dev")]
                     frames.add(start, wait);
                 }
                 drop(signal);

@@ -152,13 +152,9 @@ fn main() {
         assert!(DRAWS.load(SeqCst) > 3);
         stop(host.as_ptr());
         assert_eq!(TICK.load(SeqCst), 0);
-        let log = dir.join("PumpDump/PumpDump.dev.log");
-        assert_eq!(log.exists(), path.contains(".dev."));
-        if log.exists() {
-            assert!(std::fs::read_to_string(log)
-                .unwrap()
-                .contains("paint.summary"))
-        }
+        let log = dir.join("PumpDump/PumpDump.log");
+        let text = std::fs::read_to_string(log).unwrap();
+        assert!(text.contains("session.start") && text.contains("paint.summary"));
         println!(
             "PASS {path}: tile, {} uploads, {} draws, stock screen restored, log mode checked",
             UPLOADS.load(SeqCst),

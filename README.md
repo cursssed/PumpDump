@@ -1,6 +1,6 @@
 # Pump & Dump
 
-Trade Pump.fun and PumpSwap memecoins on the GTA VI in-game phone. Pump & Dump uses live market quotes and simulates every trade locally. You start with $1,000 and 0 SOL in a separate account. Your BuckMe balance stays untouched. No Solana wallet or API keys are required.
+Trade memecoins, major cryptocurrencies and tokenized stocks on the GTA VI in-game phone. Pump & Dump uses live market quotes and simulates every trade locally. You start with $1,000 and 0 SOL in a separate account. Your BuckMe balance stays untouched. No Solana wallet or API keys are required.
 
 > **Network access** — Opening the app sends HTTPS requests to [external services](#network-requests) for prices, token lists and icons. Providers can see your public IP, request times and the token addresses requested. Balances, orders, trade history and game saves stay local.
 
@@ -26,6 +26,10 @@ Trade Pump.fun and PumpSwap memecoins on the GTA VI in-game phone. Pump & Dump u
 | The app shows `Offline`, `SOL/USD offline` or `Last known` | Check your connection and keep the app open while it retries. Open a coin to refresh its price. Direct access to the Pump.fun website is optional. |
 | You see `Storage locked` or settings reset | Exit the game, back up `%LOCALAPPDATA%\PumpDump\paper.json` and check write access to its folder. Restore a known good backup if the file is corrupt. Moving the file away without restoring a copy starts a fresh account on the next launch. |
 
+## Reporting an issue
+
+Every installation writes a local log. Reproduce the problem, note the time and open `%LOCALAPPDATA%\PumpDump` in File Explorer. Attach the relevant UTC lines from `PumpDump.log` or `PumpDump.previous.log` to the [bug report](.github/ISSUE_TEMPLATE/bug_report.md). Remove any personal information first. Never attach `paper.json` or game saves. The app never uploads logs automatically.
+
 ## First trade and controls
 
 Use the **arrow keys** or **D-pad** to move. Confirm with **Shift / Enter** or **A / Cross**. Go back with **R** or **B / Circle**.
@@ -33,6 +37,16 @@ Use the **arrow keys** or **D-pad** to move. Confirm with **Shift / Enter** or *
 1. From **Coins**, press ← to open **Wallet**. Press ↑ once and confirm **Get** to exchange 25% of your starting dollars for SOL. **Direction** and **Use balance** change the exchange settings.
 2. Press → to return to **Coins**. Choose a token and confirm to open its chart. Use ← → to choose **Buy** or **Sell** and ↑ ↓ to adjust the amount. Confirm to submit immediately.
 3. After a buy fills, **Open position** shows the current value and unrealized P&L in USD. The app converts your SOL cost basis at the current SOL/USD rate.
+
+On the **Coins** list, press **Tab** or **RB / R1** to cycle forward and **LB / L1** to cycle backward. These controls leave an open chart unchanged.
+
+| Market | Assets | List values |
+|---|---|---|
+| Coins | Pump.fun and PumpSwap memecoins | Market cap and 24-hour change |
+| Crypto | BTC, ETH, SOL, XRP, ADA, AVAX, LINK, DOT and LTC | USD price and change since midnight UTC |
+| Stocks | Apple, NVIDIA, Microsoft, Amazon, Tesla, Meta, Netflix, Coinbase, Robinhood and McDonald's [xStocks](https://xstocks.com/) | Solana token price and 24-hour change |
+
+The app checks stock mint addresses against a fixed catalog. Prices reflect the token pools and can differ from exchange-listed shares. All three markets use the same simulated SOL balance, portfolio and history. Mini charts appear after two local samples.
 
 The bottom tabs cycle right through **Coins → Portfolio → Profile → Wallet → Coins**. Open a holding in **Portfolio** to sell it. Back returns from a chart to the list and keeps pending orders active. Back on a main tab closes the app. Closing the app or phone cancels unfilled orders without charging your account.
 
@@ -44,16 +58,16 @@ In **Profile**, confirm the top switch to toggle between two views.
 ## Order execution
 
 - A buy spends the selected amount of SOL. A sell uses the selected fraction of your tokens. The app requests a new quote after at least 1.5 seconds. A sudden price drop can wipe out most of a position. The live feed never adds artificial crashes.
-- The simulation applies a 0.3% fee and a constant-product model with half the reported liquidity on each side. This approximates both stages of a coin's lifecycle. It does not reproduce each contract's bonding curve or affect real pools.
+- The simulation applies a 0.3% fee and a constant-product model with half the reported liquidity on each side. For Crypto, the simulation estimates pool size as 1% of the rolling 24-hour volume times the volume-weighted price from Kraken. This is a gameplay approximation. Buying SOL on a chart opens a simulated position separate from the SOL available in Wallet. It does not reproduce each contract's bonding curve or affect real pools.
 - Orders require liquidity, a token quote received within 20 seconds and a SOL/USD rate received within 150 seconds. Providers may cache responses. Unfilled orders expire after 15 seconds.
 - **Portfolio** values positions at the latest price and shows changes against the cost basis in SOL. Open a stale position to refresh it. The chart keeps up to 100 prices in memory, spaced by request order.
 - Each Windows user has one profile at `%LOCALAPPDATA%\PumpDump\paper.json`. Saves use a temporary file before replacing the profile. A read error locks trading. To reset the account, move the file to a backup folder while the game is closed.
 
 ## Market data
 
-[DEX Screener](https://docs.dexscreener.com/api/reference) supplies Pump.fun and PumpSwap pools and quotes, with [GeckoTerminal](https://api.geckoterminal.com/docs/index.html) as a fallback. Search results cover a subset of launches. PumpSwap discovery uses the `pump` address suffix. The app fetches visible logos from the DEX Screener CDN, keeps up to five in memory and shows a shortened ticker when an image is unavailable.
+[DEX Screener](https://docs.dexscreener.com/api/reference) supplies Pump.fun and PumpSwap pools and quotes, with [GeckoTerminal](https://api.geckoterminal.com/docs/index.html) as a fallback. Search results cover a subset of launches. PumpSwap discovery uses the `pump` address suffix. The app draws Crypto icons locally, loads Stocks icons from the xStocks catalog CDN and fetches visible memecoin logos from the DEX Screener CDN, keeps up to five in memory and shows a shortened ticker when an image is unavailable.
 
-SOL/USD updates roughly once a minute through Coinbase, with Kraken and CoinGecko as fallbacks. The list refreshes about every 45 seconds. Opening a chart pauses list updates and refreshes the selected coin about every 3 seconds. The worker prioritizes orders over background refreshes. Icons load separately. HTTP 429 pauses requests to that provider according to `Retry-After`.
+SOL/USD updates roughly once a minute through Coinbase, with Kraken and CoinGecko as fallbacks. Each market caches its list separately. The selected list refreshes about every 45 seconds. Opening a chart pauses list updates and refreshes the selected coin about every 3 seconds. The worker prioritizes orders over background refreshes. Icons load separately. HTTP 429 pauses requests to that provider according to `Retry-After`.
 
 Polling runs only while the app is open. Closing it cancels requests and clears the icon cache. On reopening, the app waits for fresh data. A loading animation appears on first launch. If providers are unreachable, the app retries, preserves your portfolio and labels stale estimates **Last known**.
 
@@ -67,6 +81,10 @@ The app uses HTTPS GET with user agent `PumpDump/1.0`. The URLs below include th
 | | `https://api.dexscreener.com/latest/dex/search?q=pumpswap` |
 | List fallbacks | `https://api.geckoterminal.com/api/v2/networks/solana/dexes/pump-fun/pools?include=base_token` |
 | | `https://api.geckoterminal.com/api/v2/networks/solana/dexes/pumpswap/pools?include=base_token` |
+| Crypto list | `https://api.kraken.com/0/public/Ticker?pair=XBTUSD,ETHUSD,SOLUSD,XRPUSD,ADAUSD,AVAXUSD,LINKUSD,DOTUSD,LTCUSD` |
+| Crypto quote | `https://api.kraken.com/0/public/Ticker?pair={pair}` (one pair from the list above) |
+| Stocks list | `https://api.dexscreener.com/tokens/v1/solana/{comma-separated-mints}` |
+| Stock logo | `https://cdn.prod.website-files.com/655f3efc4be468487052e35a/{image-id}_{ticker}.png` |
 | Token quote | `https://api.dexscreener.com/tokens/v1/solana/{mint}` |
 | Quote fallback | `https://api.geckoterminal.com/api/v2/networks/solana/tokens/{mint}/pools?include=base_token` |
 | SOL/USD | `https://api.coinbase.com/v2/prices/SOL-USD/spot` |
@@ -75,7 +93,7 @@ The app uses HTTPS GET with user agent `PumpDump/1.0`. The URLs below include th
 | Token icon | `https://cdn.dexscreener.com/tokens/solana/{mint}.png?format=png` |
 | Optional icon redirect | `https://cdn.dexscreener.com/cms/images/{image-id}?width=64&height=64&quality=90&format=png` |
 
-Only icon requests follow a redirect, at most once and only under `https://cdn.dexscreener.com/cms/images/`. The last row shows an example. The CDN supplies the image path and query parameters, which can vary.
+The exact stock mint addresses and image paths are in [STOCKS](src/market.rs). Only memecoin icon requests follow a redirect, at most once and only under `https://cdn.dexscreener.com/cms/images/`. The last row shows an example. The CDN supplies the image path and query parameters, which can vary.
 
 ## Development
 
@@ -93,17 +111,13 @@ bash build.sh test
 bash build.sh live
 ```
 
-The default command builds both variants. The `test` command runs unit tests for each variant and loads each plugin in a standalone VISE test host. The host opens the app and contacts public data providers. The rendering test writes a preview with sample data to `build/preview.png`. The `live` command checks quotes and icon downloads.
+The default command builds `build/PumpDump.asi`. The `test` command runs unit tests and loads the plugin in a standalone VISE test host. The host opens the app and contacts public data providers. The rendering test writes a preview with sample data to `build/preview.png`. The `live` command checks quotes and icon downloads and saves the market lists to `build/markets.png`.
 
 In game, verify the icon, screen transition, arrow keys, return to the phone menu and account persistence after a restart.
 
-### Developer diagnostics
+### Diagnostics
 
-Run `bash build.sh dev` for an optimized build with local logging. Exit the game and replace `PumpDump.asi` with `build/PumpDump.dev.asi` for the test. Install only one variant at a time. Both use the same profile.
-
-1. Open Pump & Dump, scroll through the list and keep a chart open for 15–20 seconds.
-2. Test the arrow keys, change the order size and close the app. Wait a second and open `%LOCALAPPDATA%\PumpDump\PumpDump.dev.log`. Timestamps use UTC. Each session starts with `dev.start`.
-3. Exit the game and restore the regular plugin. The existing log can be deleted independently of the profile.
+Each session starts with `session.start` and the plugin version. All timestamps use UTC.
 
 | Event | Meaning |
 |---|---|
@@ -115,7 +129,7 @@ Run `bash build.sh dev` for an optimized build with local logging. Exit the game
 | `order.queued`, `order.response`, `order.filled` | Order stages. `age_ms` includes the simulated execution delay. |
 | `storage.init`, `save.ok`, `save.failed` | Storage status, write time, failure stage and error code. |
 
-Logs stay local. The log flushes roughly every 250 ms and rotates to `PumpDump.dev.previous.log` at 2 MiB. The `dropped` event indicates queue overflow. Logging requires write access to the profile folder. Keep `paper.json` private.
+Logs stay local. The log flushes roughly every 250 ms and rotates to `PumpDump.previous.log` at 2 MiB. The `dropped` event indicates queue overflow. Logging requires write access to the profile folder. Keep `paper.json` private.
 
 If a settings write fails, order sizes stay in memory until exit and carry over to the next successful save. If a balance write fails, the trade is canceled. An unreadable or damaged profile locks trading while navigation and order size changes remain available.
 

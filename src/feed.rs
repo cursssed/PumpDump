@@ -19,29 +19,37 @@ pub struct Order {
     pub time: u64,
 }
 #[derive(Default)]
+pub struct Listing {
+    pub rows: Vec<Coin>,
+    pub list_failed: bool,
+    pub list_at: u64,
+    pub retry_at: u64,
+}
+#[derive(Default)]
 pub struct Feed {
+    pub section: usize,
+    pub lists: [Listing; 3],
     pub active: bool,
     pub dirty: bool,
     pub rate_failed: bool,
     pub quote_failed: bool,
-    pub list_failed: bool,
     pub session: u64,
     pub focus: String,
-    pub rows: Vec<Coin>,
     pub latest: BTreeMap<String, Coin>,
     pub history: BTreeMap<String, VecDeque<f64>>,
     pub stamps: BTreeMap<String, u64>,
     pub rate: f64,
     pub rates: VecDeque<f64>,
     pub rate_at: u64,
-    pub list_at: u64,
-    pub retry_at: u64,
     pub order: Option<Order>,
     pub result: Option<(Order, Coin)>,
     pub wanted: BTreeSet<String>,
     pub icons: BTreeMap<String, Vec<u8>>,
 }
 impl Feed {
+    pub fn listing(&self) -> &Listing {
+        &self.lists[self.section]
+    }
     pub fn visible(&mut self, show: bool) {
         if self.active == show {
             return;
@@ -62,9 +70,7 @@ impl Feed {
             self.rate = 0.;
             self.rates.clear();
             self.rate_at = 0;
-            self.list_at = 0;
-            self.retry_at = 0;
-            self.list_failed = false;
+            self.lists = Default::default();
             self.rate_failed = false;
             self.quote_failed = false;
         }
@@ -85,8 +91,10 @@ impl Feed {
         if hist.len() > 100 {
             hist.pop_front();
         }
-        if let Some(row) = self.rows.iter_mut().find(|r| r.mint == c.mint) {
-            *row = c.clone();
+        for list in &mut self.lists {
+            if let Some(row) = list.rows.iter_mut().find(|r| r.mint == c.mint) {
+                *row = c.clone();
+            }
         }
         self.latest.insert(c.mint.clone(), c);
     }
@@ -137,7 +145,6 @@ async fn images(app: &Shared, m: &Market, generation: u64) {
                 .cloned()
         };
         let Some(id) = id else { continue };
-        #[cfg(feature = "dev")]
         let t = now();
         let pixels = m.icon(&id).await;
         let mut a = app.lock().unwrap();
@@ -159,12 +166,12 @@ async fn images(app: &Shared, m: &Market, generation: u64) {
     }
 }
 async fn quotes(app: &Shared, m: &Market, generation: u64) {
-    let (mut fx_at, mut list_at, mut focus_at) = (0, 0, 0);
+    let (mut fx_at, mut focus_at) = (0, 0);
     let mut last = String::new();
     loop {
         sleep(Duration::from_millis(90)).await;
         let t = now();
-        let (fill, fx, detail, id) = {
+        let (section, fill, fx, detail, id) = {
             let mut a = app.lock().unwrap();
             let f = &mut a.feed;
             if f.session != generation || !f.active {
@@ -181,10 +188,11 @@ async fn quotes(app: &Shared, m: &Market, generation: u64) {
             }
             let fx = !fill && t >= fx_at;
             let detail = fill || (!fx && !f.focus.is_empty() && t >= focus_at);
-            if !detail && !fx && (t < list_at || !f.focus.is_empty()) {
+            if !detail && !fx && (t < f.listing().retry_at || !f.focus.is_empty()) {
                 continue;
             }
             (
+                f.section,
                 fill,
                 fx,
                 detail,
@@ -202,7 +210,7 @@ async fn quotes(app: &Shared, m: &Market, generation: u64) {
         } else if fx {
             rate = m.sol_usd().await
         } else {
-            data = m.list().await
+            data = m.section(section).await
         }
         {
             let mut a = app.lock().unwrap();
@@ -213,7 +221,7 @@ async fn quotes(app: &Shared, m: &Market, generation: u64) {
             let end = now();
             f.dirty = true;
             diag!(
-                "feed kind={} ms={} ok={} rows={} tracked={}",
+                "feed section={section} kind={} ms={} ok={} rows={} tracked={}",
                 if fill {
                     "fill"
                 } else if fx {
@@ -259,16 +267,15 @@ async fn quotes(app: &Shared, m: &Market, generation: u64) {
                 }
                 fx_at = end + if f.rate_failed { 15000 } else { 60000 };
             } else {
-                f.list_failed = data.is_empty();
-                list_at = end + if f.list_failed { 15000 } else { 45000 };
-                f.retry_at = list_at;
-                if !f.list_failed {
-                    f.rows.clear();
+                f.lists[section].list_failed = data.is_empty();
+                f.lists[section].retry_at = end + if data.is_empty() { 15000 } else { 45000 };
+                if !data.is_empty() {
+                    f.lists[section].rows.clear();
                     for item in &data {
                         f.record(item.clone(), end);
                     }
-                    f.rows = data;
-                    f.list_at = end;
+                    f.lists[section].rows = data;
+                    f.lists[section].list_at = end;
                     if f.latest.len() > 512 {
                         let remove: Vec<_> = f
                             .latest

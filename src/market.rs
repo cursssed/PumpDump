@@ -12,6 +12,152 @@ const ICON_SIDE: u32 = 48;
 const ICON_MAX_DIMENSION: u32 = 2048;
 const CDN: &str = "https://cdn.dexscreener.com";
 
+// Solana addresses from the issuer's public catalog at https://xstocks.com/.
+// Never match a stock by ticker alone.
+const STOCKS: &[(&str, &str, &str, &str)] = &[
+    (
+        "XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp",
+        "AAPLx",
+        "Apple",
+        "/655f3efc4be468487052e35a/6ab5589b93cedf3d16c0ef20_AAPLx.png",
+    ),
+    (
+        "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+        "NVDAx",
+        "NVIDIA",
+        "/655f3efc4be468487052e35a/6b0d89c0ff19aa1c81113559_6aa0128df63915dbafacef5d_NVDAx.png",
+    ),
+    (
+        "XspzcW1PRtgf6Wj92HCiZdjzKCyFekVD8P5Ueh3dRMX",
+        "MSFTx",
+        "Microsoft",
+        "/655f3efc4be468487052e35a/6ab558d108ccb83892f04dd4_MSFTx.png",
+    ),
+    (
+        "Xs3eBt7uRfJX8QUs4suhyU8p2M6DoUDrJyWBa8LLZsg",
+        "AMZNx",
+        "Amazon",
+        "/655f3efc4be468487052e35a/6ab558976c6d48ef43e5873d_AMZNx.png",
+    ),
+    (
+        "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB",
+        "TSLAx",
+        "Tesla",
+        "/655f3efc4be468487052e35a/6ab558f9a5d8bb1d73db841b_TSLAx.png",
+    ),
+    (
+        "Xsa62P5mvPszXL1krVUnU5ar38bBSVcWAB6fmPCo5Zu",
+        "METAx",
+        "Meta",
+        "/655f3efc4be468487052e35a/6ab558ceb4764fb9c5716579_METAx.png",
+    ),
+    (
+        "XsEH7wWfJJu2ZT3UCFeVfALnVA6CP5ur7Ee11KmzVpL",
+        "NFLXx",
+        "Netflix",
+        "/655f3efc4be468487052e35a/6ab558d370521ca672ea6868_NFLXx.png",
+    ),
+    (
+        "Xs7ZdzSHLU9ftNJsii5fCeJhoRWSC32SQGzGQtePxNu",
+        "COINx",
+        "Coinbase",
+        "/655f3efc4be468487052e35a/6ab558adbc3408d91827ce28_COINx.png",
+    ),
+    (
+        "XsvNBAYkrDRNhA7wPHQfX3ZUXZyZLdnCQDfHZ56bzpg",
+        "HOODx",
+        "Robinhood",
+        "/655f3efc4be468487052e35a/6ab558e1606fb61b38d65df0_HOODx.png",
+    ),
+    (
+        "XsqE9cRRpzxcGKDXj1BJ7Xmg4GRhZoyY1KpmGSxAWT2",
+        "MCDx",
+        "McDonald's",
+        "/655f3efc4be468487052e35a/6ab558cbdf8f9a227ece17fe_MCDx.png",
+    ),
+];
+pub const CRYPTO: &[(&str, &str, &str, &str)] = &[
+    ("XBTUSD", "XXBTZUSD", "BTC", "Bitcoin"),
+    ("ETHUSD", "XETHZUSD", "ETH", "Ethereum"),
+    ("SOLUSD", "SOLUSD", "SOL", "Solana"),
+    ("XRPUSD", "XXRPZUSD", "XRP", "XRP"),
+    ("ADAUSD", "ADAUSD", "ADA", "Cardano"),
+    ("AVAXUSD", "AVAXUSD", "AVAX", "Avalanche"),
+    ("LINKUSD", "LINKUSD", "LINK", "Chainlink"),
+    ("DOTUSD", "DOTUSD", "DOT", "Polkadot"),
+    ("LTCUSD", "XLTCZUSD", "LTC", "Litecoin"),
+];
+pub fn stock(id: &str) -> bool {
+    STOCKS.iter().any(|a| a.0 == id)
+}
+pub fn spot(id: &str) -> bool {
+    id.starts_with("kraken:")
+}
+fn crypto_rows(doc: &Value) -> Vec<Coin> {
+    CRYPTO
+        .iter()
+        .filter_map(|&(pair, key, symbol, name)| {
+            let item = &doc["result"][key];
+            let price = number(&item["c"][0]);
+            let open = number(&item["o"]);
+            let volume = number(&item["v"][1]) * number(&item["p"][1]);
+            if price <= 0. || open <= 0. || volume <= 0. || !volume.is_finite() {
+                return None;
+            }
+            Some(Coin {
+                mint: format!("kraken:{pair}"),
+                symbol: symbol.into(),
+                name: name.into(),
+                price,
+                change: 100. * (price / open - 1.),
+                cap: 0.,
+                liquidity: volume * 0.01,
+            })
+        })
+        .collect()
+}
+fn stocks(doc: &Value) -> Vec<Coin> {
+    STOCKS
+        .iter()
+        .filter_map(|&(mint, symbol, name, _)| {
+            let mut c = array(doc)
+                .iter()
+                .filter_map(dex_coin)
+                .filter(|c| c.mint == mint && c.liquidity > 0.)
+                .max_by(|a, b| a.liquidity.total_cmp(&b.liquidity))?;
+            c.name = name.into();
+            c.symbol = symbol.into();
+            Some(c)
+        })
+        .collect()
+}
+impl Market {
+    async fn crypto(&self, pairs: &str) -> Vec<Coin> {
+        crypto_rows(
+            &self
+                .get(&self.kraken, &format!("/0/public/Ticker?pair={pairs}"))
+                .await,
+        )
+    }
+    pub async fn section(&self, section: usize) -> Vec<Coin> {
+        match section {
+            1 => {
+                self.crypto(&CRYPTO.iter().map(|a| a.0).collect::<Vec<_>>().join(","))
+                    .await
+            }
+            2 => {
+                let ids = STOCKS.iter().map(|a| a.0).collect::<Vec<_>>().join(",");
+                stocks(
+                    &self
+                        .get(&self.dex, &format!("/tokens/v1/solana/{ids}"))
+                        .await,
+                )
+            }
+            _ => self.list().await,
+        }
+    }
+}
+
 struct Provider {
     origin: &'static str,
     retry_at: Mutex<Instant>,
@@ -48,7 +194,6 @@ impl Provider {
     }
 }
 
-#[cfg(any(test, feature = "dev"))]
 struct HttpTrace<'a> {
     origin: &'a str,
     #[cfg(test)]
@@ -59,7 +204,6 @@ struct HttpTrace<'a> {
     bytes: usize,
 }
 
-#[cfg(any(test, feature = "dev"))]
 impl Drop for HttpTrace<'_> {
     fn drop(&mut self) {
         diag!(
@@ -95,6 +239,7 @@ pub struct Market {
     coinbase: Provider,
     kraken: Provider,
     coingecko: Provider,
+    stock_icons: Provider,
     cdn: Provider,
 }
 
@@ -117,6 +262,7 @@ impl Market {
             coinbase: Provider::new("https://api.coinbase.com"),
             kraken: Provider::new("https://api.kraken.com"),
             coingecko: Provider::new("https://api.coingecko.com"),
+            stock_icons: Provider::new("https://cdn.prod.website-files.com"),
             cdn: Provider::new(CDN),
         }
     }
@@ -132,7 +278,6 @@ impl Market {
         if !provider.ready() {
             return None;
         }
-        #[cfg(any(test, feature = "dev"))]
         let mut trace = HttpTrace {
             origin: provider.origin,
             #[cfg(test)]
@@ -142,14 +287,29 @@ impl Market {
             complete: false,
             bytes: 0,
         };
-        let mut response = client
+        let request = client
             .get(format!("{}{path}", provider.origin))
-            .header(header::ACCEPT, accept)
+            .header(header::ACCEPT, accept);
+        // Reusing the ticker connection can stall the next focused quote.
+        let request = if std::ptr::eq(provider, &self.kraken) {
+            request.header(header::CONNECTION, "close")
+        } else {
+            request
+        };
+        let mut response = request
             .send()
             .await
+            .inspect_err(|e| {
+                diag!(
+                    "http.error timeout={} connect={}",
+                    e.is_timeout(),
+                    e.is_connect()
+                );
+                #[cfg(test)]
+                eprintln!("{e:?}");
+            })
             .ok()?;
         let status = response.status();
-        #[cfg(any(test, feature = "dev"))]
         {
             trace.status = status.as_u16();
         }
@@ -170,7 +330,6 @@ impl Market {
             }
             body.extend_from_slice(&chunk);
         }
-        #[cfg(any(test, feature = "dev"))]
         {
             trace.complete = true;
             trace.bytes = body.len();
@@ -276,12 +435,21 @@ impl Market {
     }
 
     pub async fn quote(&self, mint: &str) -> Option<Coin> {
+        if let Some(pair) = mint.strip_prefix("kraken:") {
+            if !CRYPTO.iter().any(|a| a.0 == pair) {
+                return None;
+            }
+            return self.crypto(pair).await.into_iter().find(|c| c.mint == mint);
+        }
         if !valid_mint(mint) {
             return None;
         }
         let pairs = self
             .get(&self.dex, &format!("/tokens/v1/solana/{mint}"))
             .await;
+        if stock(mint) {
+            return stocks(&pairs).into_iter().find(|c| c.mint == mint);
+        }
         let mut best: Option<(bool, Coin)> = None;
         for pair in array(&pairs) {
             let Some(coin) = dex_coin(pair).filter(|coin| coin.mint == mint) else {
@@ -336,6 +504,15 @@ impl Market {
             return Vec::new();
         }
         const ACCEPT: &str = "image/png, image/jpeg, image/webp";
+        if let Some(row) = STOCKS.iter().find(|row| row.0 == mint) {
+            return match self
+                .download(&self.stock_icons, row.3, ACCEPT, ICON_LIMIT)
+                .await
+            {
+                Some(Download::Body(data)) => decode_icon(&data).unwrap_or_default(),
+                _ => Vec::new(),
+            };
+        }
         let path = format!("/tokens/solana/{mint}.png?format=png");
         let downloaded = self.download(&self.cdn, &path, ACCEPT, ICON_LIMIT).await;
         let downloaded = match downloaded {
@@ -463,6 +640,21 @@ fn decode_icon(encoded: &[u8]) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn exact_stock_address_and_spot_pairs() {
+        let mut pair = serde_json::json!({"chainId":"solana","baseToken":{"symbol":"AAPLx","address":"So11111111111111111111111111111111111111112"},"priceUsd":"3","liquidity":{"usd":1000}});
+        assert!(stocks(&serde_json::json!([pair])).is_empty());
+        pair["baseToken"]["address"] = Value::from(STOCKS[0].0);
+        let mut deep = pair.clone();
+        deep["liquidity"]["usd"] = Value::from(2000);
+        assert_eq!(stocks(&serde_json::json!([pair, deep]))[0].liquidity, 2000.);
+        let doc = serde_json::json!({"result":{"XXBTZUSD":{"c":["150"],"o":"100","v":["0","10"],"p":["0","120"]},"SOLUSD":{}}});
+        let rows = crypto_rows(&doc);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].mint, "kraken:XBTUSD");
+        assert_eq!(rows[0].change, 50.);
+        assert_eq!(rows[0].liquidity, 12.);
+    }
     use super::*;
 
     fn runtime() -> tokio::runtime::Runtime {

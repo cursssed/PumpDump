@@ -10,7 +10,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    VK_DOWN, VK_LEFT, VK_R, VK_RETURN, VK_RIGHT, VK_UP,
+    VK_DOWN, VK_LEFT, VK_PRIOR, VK_R, VK_RETURN, VK_RIGHT, VK_TAB, VK_UP,
 };
 
 #[derive(Clone, Debug, Serialize)]
@@ -451,10 +451,8 @@ impl App {
     }
 
     fn commit(&mut self, candidate: Option<Ledger>) -> bool {
-        #[cfg(feature = "dev")]
         let started = std::time::Instant::now();
         let settings = candidate.is_none();
-        #[cfg(feature = "dev")]
         let kind = if settings { "preset" } else { "wallet" };
 
         let result = if self.locked || self.file.as_os_str().is_empty() {
@@ -539,7 +537,7 @@ impl App {
 
     pub fn items(&self) -> Vec<Coin> {
         if self.tab == 0 {
-            return self.feed.rows.clone();
+            return self.feed.listing().rows.clone();
         }
         self.wallet
             .positions
@@ -578,6 +576,14 @@ impl App {
     }
 
     pub fn key(&mut self, key: u16) {
+        if matches!(key, VK_TAB | VK_PRIOR) {
+            if self.tab == 0 && !self.detail {
+                self.feed.section = cycle(self.feed.section, if key == VK_TAB { 1 } else { -1 }, 3);
+                self.index = 0;
+                self.until = 0;
+            }
+            return;
+        }
         if key == VK_R {
             if self.detail {
                 self.detail = false;
@@ -731,6 +737,62 @@ fn cycle(index: usize, delta: isize, count: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn market_tabs_isolate_lists_and_orders() {
+        let dir = Fixture::new();
+        let mut a = App::default();
+        a.load(dir.file("markets.json"));
+        a.visible(true);
+        a.feed.rate = 100.;
+        a.feed.rate_at = now();
+        a.wallet.sol = 2.;
+        a.key(VK_PRIOR);
+        assert_eq!(a.feed.section, 2);
+        a.key(VK_TAB);
+        for (i, id) in [
+            "kraken:XBTUSD",
+            "XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp",
+        ]
+        .iter()
+        .enumerate()
+        {
+            a.key(VK_TAB);
+            assert_eq!(a.feed.section, i + 1);
+            let mut coin = Coin {
+                mint: id.to_string(),
+                symbol: "test".into(),
+                price: 100.,
+                liquidity: 1e6,
+                ..Default::default()
+            };
+            a.feed.lists[i + 1].rows.push(coin.clone());
+            a.feed.record(coin.clone(), now());
+            a.key(VK_RETURN);
+            a.key(VK_TAB);
+            assert_eq!(a.feed.focus, *id);
+            assert_eq!(a.feed.section, i + 1);
+            a.key(VK_RETURN);
+            let order = a.feed.order.take().unwrap();
+            a.key(VK_R);
+            a.key(VK_TAB);
+            coin.price = 101.;
+            a.feed.record(coin.clone(), now());
+            a.feed.result = Some((order, coin));
+            a.finish();
+            assert!(a.wallet.positions.contains_key(*id));
+            assert!(a.items().is_empty());
+            a.key(VK_PRIOR);
+            assert_eq!(a.items()[0].price, 101.);
+        }
+        a.key(VK_RIGHT);
+        a.key(VK_TAB);
+        assert_eq!(a.feed.section, 2);
+        assert_eq!(a.items().len(), 2);
+        let mut restored = App::default();
+        restored.load(a.file.clone());
+        assert_eq!(restored.wallet.history.len(), 2);
+        assert_eq!(restored.wallet.positions.len(), 2);
+    }
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -812,7 +874,7 @@ mod tests {
         let mut app = App::default();
         app.load(dir.file("wallet.json"));
         app.visible(true);
-        app.feed.list_failed = true;
+        app.feed.lists[0].list_failed = true;
         app.feed.rate_failed = true;
         app.key(VK_LEFT);
         app.key(VK_UP);
@@ -821,7 +883,7 @@ mod tests {
         assert_eq!(app.notice, "SOL/USD unavailable");
 
         app.key(VK_RIGHT);
-        app.feed.list_failed = false;
+        app.feed.lists[0].list_failed = false;
         app.feed.rate_failed = false;
         app.feed.rate = 100.0;
         app.feed.rate_at = now();
@@ -834,7 +896,7 @@ mod tests {
             change: 12.4,
             liquidity: 50000.0,
         };
-        app.feed.rows.push(coin.clone());
+        app.feed.lists[0].rows.push(coin.clone());
         app.feed.record(coin.clone(), now());
         app.key(VK_LEFT);
         assert_eq!(app.tab, 3);

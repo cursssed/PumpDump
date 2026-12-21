@@ -4,6 +4,7 @@ use std::ptr::null_mut;
 use windows_sys::core::w;
 use windows_sys::Win32::Graphics::GdiPlus::*;
 
+use crate::market::{spot, stock};
 use crate::{model::App, now, Coin, Feed};
 
 pub const WIDTH: i32 = 360;
@@ -12,11 +13,23 @@ pub const PARGB32: i32 = 0x000e200b;
 
 const BLACK: u32 = 0x090a0b;
 const WHITE: u32 = 0xf5f6f7;
-const MUTED: u32 = 0x96979f;
+const MUTED: u32 = 0xa7a8b1;
 const MINT: u32 = 0x87efaf;
 const RED: u32 = 0xff6480;
+const META_SIZE: f32 = 15.;
+const SCREEN_TITLE: f32 = 24.;
 const PANEL: u32 = 0x181a1d;
 
+fn unit_price(value: f64) -> String {
+    let mut text = format!("${value:.prec$}", prec = if value < 1. { 5 } else { 2 });
+    if let Some(mut end) = text.find('.') {
+        while end > 4 {
+            end -= 3;
+            text.insert(end, ',');
+        }
+    }
+    text
+}
 fn short_num(value: f64) -> String {
     if value >= 1e9 {
         format!("{:.1}B", value / 1e9)
@@ -191,7 +204,149 @@ impl View {
         }
     }
 
+    fn crypto_mark(&self, symbol: &str, x: f32, y: f32) {
+        let bg = match symbol {
+            "BTC" => 0xf7931a,
+            "ETH" => 0xedf0fa,
+            "SOL" => 0x030304,
+            "XRP" => 0x202126,
+            "ADA" => 0x1849ba,
+            "AVAX" => 0xe84142,
+            "DOT" => 0xeb167c,
+            "LTC" => 0x3461ab,
+            _ => 0x315dee,
+        };
+        self.fill(x, y, 48., 48., 13., bg);
+        let polygon = |rgb, points: &[(f32, f32)]| {
+            let p: Vec<PointF> = points
+                .iter()
+                .map(|(a, b)| PointF { X: x + a, Y: y + b })
+                .collect();
+            unsafe {
+                let mut brush = null_mut();
+                GdipCreateSolidFill(color(rgb), &mut brush);
+                GdipFillPolygon(
+                    self.graphics,
+                    brush.cast(),
+                    p.as_ptr(),
+                    p.len() as i32,
+                    FillModeWinding,
+                );
+                GdipDeleteBrush(brush.cast());
+            }
+        };
+        match symbol {
+            "BTC" => {
+                let mut state = 0;
+                unsafe {
+                    GdipSaveGraphics(self.graphics, &mut state);
+                    GdipTranslateWorldTransform(
+                        self.graphics,
+                        x + 24.,
+                        y + 24.,
+                        MatrixOrderPrepend,
+                    );
+                    GdipRotateWorldTransform(self.graphics, 14., MatrixOrderPrepend);
+                }
+                for dx in [-5., 1.] {
+                    self.fill(dx, -16., 2.2, 32., 0., WHITE);
+                }
+                self.label("B", -19., -26., 38., 30., WHITE, true, 1);
+                unsafe {
+                    GdipRestoreGraphics(self.graphics, state);
+                }
+            }
+            "ETH" => {
+                polygon(0x747986, &[(24., 5.), (13., 24.), (24., 30.)]);
+                polygon(0x292d37, &[(24., 5.), (35., 24.), (24., 30.)]);
+                polygon(0x4b5060, &[(24., 19.), (13., 24.), (24., 30.)]);
+                polygon(0x131723, &[(24., 19.), (35., 24.), (24., 30.)]);
+                polygon(0x747986, &[(13., 27.), (24., 33.), (24., 43.)]);
+                polygon(0x242633, &[(35., 27.), (24., 33.), (24., 43.)]);
+            }
+            "SOL" => {
+                for (i, c) in [0x33ebaf, 0x55ace8, 0xa573ff].into_iter().enumerate() {
+                    let top = 12. + i as f32 * 9.;
+                    let d = if i == 1 { 5. } else { 0. };
+                    polygon(
+                        c,
+                        &[
+                            (14. - d, top),
+                            (39. - d, top),
+                            (34. + d, top + 6.),
+                            (9. + d, top + 6.),
+                        ],
+                    );
+                }
+            }
+            "ADA" | "DOT" | "LINK" => {
+                for i in 0..6 {
+                    let a = i as f32 * std::f32::consts::TAU / 6.;
+                    let (dx, dy) = a.sin_cos();
+                    if symbol == "LINK" {
+                        if i == 0 {
+                            for (r, c) in [(16., WHITE), (10., bg)] {
+                                let pts: Vec<_> = (0..6)
+                                    .map(|j| {
+                                        let a = j as f32 * std::f32::consts::TAU / 6.;
+                                        (24. + r * a.sin(), 24. + r * a.cos())
+                                    })
+                                    .collect();
+                                polygon(c, &pts);
+                            }
+                        }
+                    } else if symbol == "DOT" {
+                        self.fill(x + 21. + dx * 13., y + 21. + dy * 13., 6., 6., 3., WHITE);
+                    } else {
+                        for (r, size) in [(6., 4.5), (12., 3.), (17., 1.8)] {
+                            self.fill(
+                                x + 24. + r * dx - size / 2.,
+                                y + 24. + r * dy - size / 2.,
+                                size,
+                                size,
+                                size / 2.,
+                                WHITE,
+                            );
+                        }
+                        self.fill(
+                            x + 22.7 + 14. * a.cos(),
+                            y + 22.7 + 14. * a.sin(),
+                            2.6,
+                            2.6,
+                            1.3,
+                            WHITE,
+                        );
+                    }
+                }
+            }
+            "AVAX" => {
+                polygon(WHITE, &[(24., 8.), (8., 36.), (20., 36.), (30., 19.)]);
+                polygon(WHITE, &[(32., 24.), (25., 36.), (39., 36.)]);
+            }
+            "XRP" => {
+                for dy in [-1., 1.] {
+                    polygon(
+                        WHITE,
+                        &[
+                            (8., 24. + dy * 12.),
+                            (14., 24. + dy * 12.),
+                            (24., 24. + dy * 3.),
+                            (34., 24. + dy * 12.),
+                            (40., 24. + dy * 12.),
+                            (28., 24. + dy * 1.),
+                            (20., 24. + dy * 1.),
+                        ],
+                    );
+                }
+            }
+            _ => self.label("Ł", x, y - 2., 48., 31., WHITE, true, 1),
+        }
+    }
     fn avatar(&self, feed: &Feed, coin: &Coin, x: f32, y: f32) {
+        if spot(&coin.mint) {
+            self.crypto_mark(&coin.symbol, x, y);
+            return;
+        }
         self.fill(x, y, 48., 48., 13., 0x24282c);
         if let Some(icon) = feed
             .icons
@@ -220,7 +375,7 @@ impl View {
             let x = 63. + i as f32 * 78.;
             let on = i == tab;
             if on {
-                self.ring(x - 38., 647., 76., 54., 27., 0x252b28, MINT);
+                self.fill(x - 38., 647., 76., 54., 27., 0x333438);
             }
             let fg = if on { WHITE } else { 0xb1b1b8 };
             let mut pen = null_mut();
@@ -261,10 +416,10 @@ impl View {
             self.label(
                 label,
                 x - 45.,
-                677.,
+                675.,
                 90.,
-                12.,
-                if on { MINT } else { fg },
+                13.,
+                if on { WHITE } else { fg },
                 true,
                 1,
             );
@@ -272,7 +427,7 @@ impl View {
     }
 
     fn loading(&self, feed: &Feed, time: u64) {
-        if feed.list_failed {
+        if feed.listing().list_failed {
             self.fill(147., 243., 66., 66., 33., 0x321d26);
             self.label("!", 147., 249., 66., 31., RED, true, 1);
             let failure = if feed.rate_failed {
@@ -286,7 +441,7 @@ impl View {
                 8.,
                 367.,
                 344.,
-                14.,
+                META_SIZE,
                 MUTED,
                 false,
                 1,
@@ -296,12 +451,12 @@ impl View {
                 8.,
                 392.,
                 344.,
-                14.,
+                META_SIZE,
                 MUTED,
                 false,
                 1,
             );
-            let retry = feed.retry_at.saturating_sub(time).div_ceil(1000);
+            let retry = feed.listing().retry_at.saturating_sub(time).div_ceil(1000);
             self.label(
                 format!("Retry in {retry}s"),
                 10.,
@@ -329,7 +484,7 @@ impl View {
 
     fn profile(&self, app: &App) {
         let w = &app.wallet;
-        self.label("Profile", 16., 69., 180., 28., WHITE, true, 0);
+        self.label("Profile", 16., 69., 180., SCREEN_TITLE, WHITE, true, 0);
         self.label(
             format!("{} open", w.positions.len()),
             190.,
@@ -439,8 +594,8 @@ impl View {
                 ("SELL", RED, 0x391820)
             };
             self.fill(21., y + 10., 49., 23., 7., bg);
-            self.label(side, 21., y + 11., 49., 12., col, true, 1);
-            self.label(&t.symbol, 76., y + 7., 114., 16., WHITE, true, 0);
+            self.label(side, 21., y + 10., 49., 13., col, true, 1);
+            self.label(&t.symbol, 76., y + 6., 114., 17., WHITE, true, 0);
             self.label(
                 format!("{:.5} SOL", t.sol),
                 187.,
@@ -463,7 +618,7 @@ impl View {
                 21.,
                 y + 38.,
                 168.,
-                13.,
+                META_SIZE,
                 MUTED,
                 false,
                 0,
@@ -500,8 +655,8 @@ impl View {
         let wallet = &app.wallet;
         let feed = &app.feed;
         let fresh = app.fresh();
-        self.label("Wallet", 16., 69., 180., 28., WHITE, true, 0);
-        self.label("SOL / USD", 192., 82., 149., 14., MUTED, true, 2);
+        self.label("Wallet", 16., 69., 180., SCREEN_TITLE, WHITE, true, 0);
+        self.label("SOL / USD", 192., 82., 149., META_SIZE, MUTED, true, 2);
         self.fill(15., 124., 330., 188., 22., 0x151723);
         self.fill(29., 141., 40., 40., 20., BLACK);
         for (i, c) in [0x55efba, 0x69c5ef, 0xa182ff].into_iter().enumerate() {
@@ -565,12 +720,12 @@ impl View {
                     GdipDeletePen(pen);
                 }
             } else {
-                self.label("First quote", 193., 197., 135., 14., MUTED, false, 2);
+                self.label("First quote", 193., 197., 135., META_SIZE, MUTED, false, 2);
             }
         }
         self.fill(30., 236., 298., 1., 0., 0x303241);
-        self.label("Cash", 28., 245., 143., 13., MUTED, false, 0);
-        self.label("SOL balance", 171., 245., 157., 13., MUTED, false, 2);
+        self.label("Cash", 28., 245., 143., META_SIZE, MUTED, false, 0);
+        self.label("SOL balance", 171., 245., 157., META_SIZE, MUTED, false, 2);
         self.label(
             format!("${:.2}", wallet.usd),
             27.,
@@ -639,45 +794,64 @@ impl View {
     }
     fn list(&self, app: &mut App, time: u64, visible: &mut BTreeSet<String>) {
         let portfolio = app.tab != 0;
-        self.label(
-            if portfolio { "Portfolio" } else { "Coins" },
-            16.,
-            65.,
-            161.,
-            28.,
-            WHITE,
-            true,
-            0,
-        );
-        self.label(
-            format!("{:.4} SOL", app.wallet.sol),
-            174.,
-            76.,
-            168.,
-            17.,
-            MINT,
-            true,
-            2,
-        );
+        if portfolio {
+            self.label("Portfolio", 16., 65., 161., SCREEN_TITLE, WHITE, true, 0);
+            self.label(
+                format!("{:.4} SOL", app.wallet.sol),
+                174.,
+                76.,
+                168.,
+                17.,
+                MINT,
+                true,
+                2,
+            );
+        } else {
+            for (i, label) in ["Coins", "Crypto", "Stocks"].into_iter().enumerate() {
+                let x = 15. + 110. * i as f32;
+                let active = i == app.feed.section;
+                self.label(
+                    label,
+                    x,
+                    67.,
+                    110.,
+                    19.,
+                    if active { WHITE } else { MUTED },
+                    true,
+                    1,
+                );
+                if active {
+                    self.fill(x + 22., 102., 66., 3., 1., WHITE);
+                }
+            }
+        }
+        let priced = !portfolio && app.feed.section != 0;
         let rows = app.items();
         app.index = app.index.min(rows.len().saturating_sub(1));
         let feed = &app.feed;
         let heading = if portfolio {
             "OPEN POSITIONS"
         } else {
-            "PUMP.FUN   /   MCAP · 24H"
+            [
+                "Market cap  ·  24h",
+                "Price  ·  Since 00:00 UTC",
+                "xStocks  ·  Price  ·  24h",
+            ][feed.section]
         };
-        self.label(heading, 16., 113., 218., 13., MUTED, true, 0);
+        self.label(heading, 15., 112., 220., 15., MUTED, false, 0);
         let age = if portfolio {
             "VALUE / P&L".to_string()
-        } else if feed.list_failed {
+        } else if feed.listing().list_failed {
             "Offline".to_string()
-        } else if feed.list_at != 0 {
-            format!("{}s ago", time.saturating_sub(feed.list_at) / 1000)
+        } else if feed.listing().list_at != 0 {
+            format!(
+                "{}s ago",
+                time.saturating_sub(feed.listing().list_at) / 1000
+            )
         } else {
             "Updating".to_string()
         };
-        self.label(age, 233., 112., 110., 13., MUTED, true, 2);
+        self.label(age, 233., 112., 110., 15., MUTED, false, 2);
         if rows.is_empty() {
             if portfolio {
                 self.label("No positions yet", 20., 314., 320., 20., WHITE, true, 1);
@@ -700,14 +874,45 @@ impl View {
         for (i, coin) in rows.iter().enumerate().skip(start).take(5) {
             let y = 151. + (i - start) as f32 * 88.;
             if app.index == i {
-                self.ring(9., y, 342., 80., 19., 0x101c19, MINT);
+                self.ring(8., y, 344., 80., 18., 0x101914, 0x73c994);
             } else {
                 self.fill(18., y + 83., 324., 1., 0., 0x202023);
             }
-            visible.insert(coin.mint.clone());
+            if !spot(&coin.mint) {
+                visible.insert(coin.mint.clone());
+            }
             self.avatar(feed, coin, 21., y + 15.);
-            self.label(&coin.name, 80., y + 9., 149., 17., WHITE, true, 0);
-            self.label(&coin.symbol, 80., y + 40., 148., 14., MUTED, false, 0);
+            if priced {
+                self.label(&coin.symbol, 78., y + 7., 88., 19., WHITE, true, 0);
+                self.label(&coin.name, 78., y + 39., 144., 16., MUTED, false, 0);
+                if let Some(h) = feed.history.get(&coin.mint).filter(|h| h.len() > 1) {
+                    let min = h.iter().copied().fold(f64::INFINITY, f64::min);
+                    let max = h.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    let pt = |n: usize| {
+                        (
+                            165. + 45. * n as f32 / (h.len() - 1) as f32,
+                            y + if min == max {
+                                24.
+                            } else {
+                                36. - 23. * ((h[n] - min) / (max - min)) as f32
+                            },
+                        )
+                    };
+                    let mut pen = null_mut();
+                    unsafe {
+                        GdipCreatePen1(color(tone(h[h.len() - 1] - h[0])), 2., UnitWorld, &mut pen);
+                        for i in 1..h.len() {
+                            let (x1, y1) = pt(i - 1);
+                            let (x2, y2) = pt(i);
+                            GdipDrawLine(self.graphics, pen, x1, y1, x2, y2);
+                        }
+                        GdipDeletePen(pen);
+                    }
+                }
+            } else {
+                self.label(&coin.name, 78., y + 8., 140., 18., WHITE, true, 0);
+                self.label(&coin.symbol, 78., y + 39., 143., 16., MUTED, false, 0);
+            }
             let (value, change) = if portfolio {
                 let position = &app.wallet.positions[&coin.mint];
                 let value = coin.price * position.units;
@@ -719,21 +924,25 @@ impl View {
                 };
                 (value, change)
             } else {
-                (coin.cap, coin.change)
+                (if priced { coin.price } else { coin.cap }, coin.change)
             };
             let stamp = feed.stamps.get(&coin.mint).copied().unwrap_or_default();
-            let live = stamp != 0 && time.saturating_sub(stamp) < 150_000 && !feed.list_failed;
-            let value = if value > 0. {
+            let live = stamp != 0
+                && time.saturating_sub(stamp) < 150_000
+                && (portfolio || !feed.listing().list_failed);
+            let value = if priced {
+                unit_price(value)
+            } else if value > 0. {
                 format!("${}", short_num(value))
             } else {
                 "—".into()
             };
             self.label(
-                value,
-                227.,
-                y + 8.,
-                108.,
-                18.,
+                &value,
+                213.,
+                y + 6.,
+                124.,
+                if value.len() > 9 { 18. } else { 20. },
                 if live { WHITE } else { MUTED },
                 true,
                 2,
@@ -744,13 +953,13 @@ impl View {
                 } else {
                     (0x401820, RED, "")
                 };
-                self.fill(248., y + 42., 87., 24., 7., background);
+                self.fill(252., y + 41., 82., 26., 7., background);
                 self.label(
                     format!("{prefix}{change:.1}%"),
-                    248.,
-                    y + 42.,
-                    87.,
-                    14.,
+                    252.,
+                    y + 41.,
+                    82.,
+                    if change.abs() > 999. { 13. } else { 15. },
                     accent,
                     true,
                     1,
@@ -766,7 +975,9 @@ impl View {
         let Some(coin) = feed.latest.get(&feed.focus) else {
             return;
         };
-        visible.insert(coin.mint.clone());
+        if !spot(&coin.mint) {
+            visible.insert(coin.mint.clone());
+        }
         self.avatar(feed, coin, 18., 80.);
         self.label(&coin.symbol, 76., 73., 148., 19., WHITE, true, 0);
         let start: String = coin.mint.chars().take(5).collect();
@@ -776,17 +987,25 @@ impl View {
             .skip(coin.mint.chars().count().saturating_sub(4))
             .collect();
         self.label(
-            format!("{start}…{end}"),
+            if spot(&coin.mint) {
+                format!("{} / USD", coin.symbol)
+            } else {
+                format!("{start}…{end}")
+            },
             76.,
             105.,
             143.,
-            14.,
+            META_SIZE,
             MUTED,
             false,
             0,
         );
         self.label(
-            format!("${}", short_num(coin.cap)),
+            if spot(&coin.mint) || stock(&coin.mint) {
+                format!("{:+.2}%", coin.change)
+            } else {
+                format!("${}", short_num(coin.cap))
+            },
             217.,
             78.,
             126.,
@@ -795,10 +1014,35 @@ impl View {
             true,
             2,
         );
-        self.label("MKT CAP", 218., 107., 125., 12., MUTED, true, 2);
-        let digits = if coin.price < 0.001 { 9 } else { 6 };
         self.label(
-            format!("${:.digits$}", coin.price),
+            if spot(&coin.mint) {
+                "DAY UTC"
+            } else if stock(&coin.mint) {
+                "24H"
+            } else {
+                "MKT CAP"
+            },
+            218.,
+            107.,
+            125.,
+            12.,
+            MUTED,
+            true,
+            2,
+        );
+        let digits = if (spot(&coin.mint) || stock(&coin.mint)) && coin.price >= 1. {
+            2
+        } else if coin.price < 0.001 {
+            9
+        } else {
+            6
+        };
+        self.label(
+            if spot(&coin.mint) || stock(&coin.mint) {
+                unit_price(coin.price)
+            } else {
+                format!("${:.digits$}", coin.price)
+            },
             15.,
             148.,
             244.,
@@ -871,25 +1115,29 @@ impl View {
             16.,
             357.,
             174.,
-            13.,
+            META_SIZE,
             MUTED,
             false,
             0,
         );
         self.label(
-            format!("Liq  ${}", short_num(coin.liquidity)),
+            if spot(&coin.mint) {
+                format!("Vol  ${}", short_num(coin.liquidity * 100.))
+            } else {
+                format!("Liq  ${}", short_num(coin.liquidity))
+            },
             187.,
             357.,
             155.,
-            13.,
+            META_SIZE,
             MUTED,
             false,
             2,
         );
         if let Some(pos) = app.wallet.positions.get(&coin.mint) {
             self.fill(14., 390., 332., 94., 16., PANEL);
-            self.label("Open position", 24., 396., 162., 14., MINT, true, 0);
-            self.label("P&L", 194., 396., 140., 14., MUTED, true, 2);
+            self.label("Open position", 24., 396., 162., META_SIZE, MINT, true, 0);
+            self.label("P&L", 194., 396., 140., META_SIZE, MUTED, true, 2);
             let value = coin.price * pos.units;
             let cost = pos.cost_sol * feed.rate;
             let live = stamp != 0
@@ -917,7 +1165,7 @@ impl View {
                 24.,
                 452.,
                 181.,
-                14.,
+                META_SIZE,
                 MUTED,
                 false,
                 0,
@@ -1040,24 +1288,24 @@ impl View {
             }
         } else if app.detail {
             "↑ ↓  Size      ← →  Side      Select  Trade"
-        } else if feed.list_failed {
+        } else if feed.listing().list_failed {
             "Market unavailable · retrying"
-        } else if feed.list_at == 0 {
+        } else if feed.listing().list_at == 0 {
             "Updating quotes…"
         } else if app.tab != 0 {
             "Open a position to sell"
         } else {
-            ""
+            "Tab   ·   LB / RB     Switch market"
         };
         let alert = feed.rate_failed || feed.quote_failed || app.locked || app.unsaved;
         self.label(
             info,
             7.,
-            599.,
+            598.,
             346.,
-            14.,
+            15.,
             if alert { RED } else { MUTED },
-            true,
+            false,
             1,
         );
     }
@@ -1065,23 +1313,24 @@ impl View {
     fn draw(&self, app: &mut App) {
         let time = now();
         let mut visible = BTreeSet::new();
-        self.image(crate::icon::pixels(), 64, 18., 19., 30., 0.);
-        self.label("Pump & Dump", 55., 16., 171., 20., WHITE, true, 0);
-        if app.detail {
+        self.image(crate::icon::pixels(), 64, 16., 14., 32., 0.);
+        self.label("Pump & Dump", 52., 15., 151., 17., WHITE, true, 0);
+        if app.detail || app.tab == 0 {
+            self.fill(215., 14., 130., 33., 16., 0x16271f);
             self.label(
                 format!("{:.4} SOL", app.wallet.sol),
-                203.,
-                20.,
-                143.,
-                14.,
+                215.,
+                17.,
+                130.,
+                16.,
                 MINT,
                 true,
-                2,
+                1,
             );
         } else {
             self.label("PAPER", 246., 20., 100., 14., MINT, true, 2);
         }
-        self.fill(18., 60., 324., 1., 0., 0x28282c);
+        self.fill(0., 59., 360., 1., 0., 0x202124);
         if app.detail {
             self.detail(app, time, &mut visible);
         } else if app.tab == 2 {
@@ -1125,7 +1374,92 @@ pub fn draw(app: &mut App) -> Vec<u8> {
 mod tests {
     use super::*;
     use image::{Rgba, RgbaImage};
+    #[test]
+    #[ignore = "queries live market lists, quotes and visible logos"]
+    fn live_sections() {
+        use crate::market::Market;
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let mut app = App::default();
+                app.visible(true);
+                let market = Market::new();
+                let mut preview = RgbaImage::new(3 * WIDTH as u32, HEIGHT as u32);
+                for section in 0..3 {
+                    let rows = market.section(section).await;
+                    println!("section {section}: {} assets", rows.len());
+                    assert!(!rows.is_empty());
+                    if section > 0 {
+                        let focused = market.quote(&rows[0].mint).await.expect("focused quote");
+                        assert_eq!(focused.mint, rows[0].mint);
+                        assert!(focused.price > 0. && focused.liquidity > 0.);
+                        println!("focus {} {}", focused.symbol, focused.price);
+                        let mut ledger = crate::model::Ledger::default();
+                        ledger.sol = 1.;
+                        assert!(ledger.trade(
+                            true,
+                            &focused.mint,
+                            &focused.symbol,
+                            0.1,
+                            focused.price,
+                            focused.liquidity,
+                            100.
+                        ));
+                        assert!(ledger.trade(
+                            false,
+                            &focused.mint,
+                            &focused.symbol,
+                            1.,
+                            focused.price,
+                            focused.liquidity,
+                            100.
+                        ));
+                        assert!(ledger.realized_sol < 0.);
+                    }
+                    app.feed.section = section;
+                    app.feed.icons.clear();
+                    for row in rows.iter().take(5).filter(|r| !spot(&r.mint)) {
+                        app.feed
+                            .icons
+                            .insert(row.mint.clone(), market.icon(&row.mint).await);
+                    }
+                    let time = now();
+                    for row in &rows {
+                        app.feed.record(row.clone(), time);
+                    }
+                    app.feed.lists[section].rows = rows;
+                    app.feed.lists[section].list_at = time;
+                    let input = GdiplusStartupInput {
+                        GdiplusVersion: 1,
+                        ..Default::default()
+                    };
+                    let mut token = 0;
+                    assert_eq!(
+                        unsafe { GdiplusStartup(&mut token, &input, null_mut()) },
+                        Ok
+                    );
+                    let pixels = draw(&mut app);
+                    unsafe { GdiplusShutdown(token) };
+                    for (i, p) in pixels.chunks_exact(4).enumerate() {
+                        preview.put_pixel(
+                            section as u32 * WIDTH as u32 + i as u32 % WIDTH as u32,
+                            i as u32 / WIDTH as u32,
+                            Rgba([p[2], p[1], p[0], p[3]]),
+                        );
+                    }
+                }
+                preview.save("build/markets.png").unwrap();
+            });
+    }
 
+    #[test]
+    fn price_formatting() {
+        assert_eq!(unit_price(999.999), "$1,000.00");
+        assert_eq!(unit_price(106501.2), "$106,501.20");
+        assert_eq!(unit_price(0.00231), "$0.00231");
+    }
     #[test]
     fn render_preview() {
         let input = GdiplusStartupInput {
@@ -1145,7 +1479,7 @@ mod tests {
         let time = now();
         app.feed.rate = 100.;
         app.feed.rate_at = time;
-        app.feed.list_at = time;
+        app.feed.lists[0].list_at = time;
         let coins = [
             ("Mint Club", "MINT", 0x85e6b9),
             ("Night Ferry", "NITE", 0x8097ef),
@@ -1178,7 +1512,7 @@ mod tests {
                 }
             }
             app.feed.icons.insert(coin.mint.clone(), avatar);
-            app.feed.rows.push(coin.clone());
+            app.feed.lists[0].rows.push(coin.clone());
             app.feed.record(coin, time);
         }
 
@@ -1200,10 +1534,30 @@ mod tests {
                 );
             }
         };
+        // Every crypto mark must stay inside its tile, away from the header.
+        let fixture_icons = app.feed.icons.clone();
+        let baseline = draw(&mut app);
+        for &(pair, _, symbol, name) in crate::market::CRYPTO {
+            app.feed.section = 1;
+            app.feed.lists[1].rows = vec![Coin {
+                mint: format!("kraken:{pair}"),
+                symbol: symbol.into(),
+                name: name.into(),
+                price: 1.,
+                ..Default::default()
+            }];
+            let image = draw(&mut app);
+            assert!(
+                image[..360 * 55 * 4] == baseline[..360 * 55 * 4],
+                "header changed: {symbol}"
+            );
+        }
+        app.feed.section = 0;
+        app.feed.icons = fixture_icons;
         capture(0, &mut app);
         assert!(app.feed.wanted.len() == 5);
 
-        let mut coin = app.feed.rows[0].clone();
+        let mut coin = app.feed.lists[0].rows[0].clone();
         app.feed.focus = coin.mint.clone();
         app.detail = true;
         for multiplier in [

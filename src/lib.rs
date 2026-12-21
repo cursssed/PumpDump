@@ -1,11 +1,5 @@
 #![cfg(windows)]
-#[cfg(feature = "dev")]
 macro_rules! diag { ($($arg:tt)*) => { crate::diagnostics::event(format!($($arg)*)) } }
-#[cfg(not(feature = "dev"))]
-macro_rules! diag {
-    ($($arg:tt)*) => {{}};
-}
-#[cfg(feature = "dev")]
 mod diagnostics;
 mod feed;
 mod icon;

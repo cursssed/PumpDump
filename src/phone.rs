@@ -123,23 +123,30 @@ const NAMES: [&CStr; 3] = [
     c"pumpdump_frame_b",
     c"pumpdump_frame_c",
 ];
-const KEYS: [u16; 6] = [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_RETURN, VK_R];
+const KEYS: [u16; 8] = [
+    VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_RETURN, VK_R, VK_TAB, VK_PRIOR,
+];
 
 #[derive(Default)]
 struct Input {
-    held: [bool; 6],
-    ignore_until: [u64; 6],
+    held: [bool; 8],
+    ignore_until: [u64; 8],
     focused: bool,
 }
 
 impl Input {
-    fn sample(&mut self, time: u64, focused: bool, pressed: [bool; 6]) -> Option<u16> {
+    fn sample(&mut self, time: u64, focused: bool, pressed: [bool; 8]) -> Option<u16> {
         // Swallow the tile activation and keys already held on focus changes.
         if !self.focused || !focused {
             self.focused = focused;
             self.held = pressed;
-            self.ignore_until = [time + 100; 6];
+            self.ignore_until = [time + 100; 8];
             return None;
+        }
+        // VODKA also maps keyboard Tab to LB. Suppress that mirrored
+        // backward action (including a delayed edge) when moving forward.
+        if pressed[6] {
+            self.ignore_until[7] = time + 75;
         }
         let previous = std::mem::replace(&mut self.held, pressed);
         let mut action = None;
@@ -235,10 +242,10 @@ impl Plugin {
         let mut pid = 0;
         GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
         let foreground = pid == std::process::id();
-        let mut pressed = [false; 6];
+        let mut pressed = [false; 8];
         if foreground {
             pressed = Handset::controls(host);
-            for (i, key) in KEYS.iter().enumerate() {
+            for (i, key) in KEYS.iter().take(7).enumerate() {
                 pressed[i] |= GetAsyncKeyState(*key as i32) < 0;
             }
             pressed[4] |= GetAsyncKeyState(VK_SHIFT as i32) < 0;
@@ -265,7 +272,6 @@ impl Plugin {
             }
             Some(Output::Frame(bytes)) => {
                 let next = (self.current + 1) % 3;
-                #[cfg(feature = "dev")]
                 let started = std::time::Instant::now();
                 let key = ui.image(NAMES[next], 360, 720, &bytes);
                 diag!(
@@ -339,7 +345,6 @@ unsafe extern "C" fn vise_plugin_init(host: *const Host, info: *mut Info) -> i32
         if status != 0 {
             return status;
         }
-        #[cfg(feature = "dev")]
         crate::diagnostics::start();
         *state = Some(Plugin {
             host: host as usize,
@@ -372,7 +377,6 @@ unsafe extern "C" fn vise_plugin_shutdown(host: *const Host) {
             }
             drop(plugin);
         }
-        #[cfg(feature = "dev")]
         crate::diagnostics::stop();
     });
 }
@@ -382,18 +386,40 @@ mod tests {
     #[test]
     fn input_edges_ignore_activation_and_delayed_duplicates() {
         let mut input = Input::default();
-        let mut keys = [false; 6];
+        let mut keys = [false; 8];
         keys[4] = true;
         assert_eq!(input.sample(0, true, keys), None);
         assert_eq!(input.sample(500, true, keys), None);
-        input.sample(520, true, [false; 6]);
+        input.sample(520, true, [false; 8]);
         assert_eq!(input.sample(550, true, keys), Some(VK_RETURN));
-        input.sample(570, true, [false; 6]);
+        input.sample(570, true, [false; 8]);
         assert_eq!(input.sample(590, true, keys), None);
         keys[5] = true;
         assert_eq!(input.sample(690, true, keys), Some(VK_R));
-        input.sample(700, false, [false; 6]);
+        input.sample(700, false, [false; 8]);
         assert_eq!(input.sample(850, true, keys), None);
+    }
+    #[test]
+    fn shoulder_buttons_and_mirrored_tab() {
+        let mut input = Input::default();
+        let mut keys = [false; 8];
+        input.sample(0, true, keys);
+        keys[6] = true;
+        keys[7] = true;
+        assert_eq!(input.sample(200, true, keys), Some(VK_TAB));
+        keys[6] = false;
+        keys[7] = false;
+        input.sample(220, true, keys);
+        keys[7] = true;
+        assert_eq!(input.sample(240, true, keys), None);
+        keys[7] = false;
+        input.sample(260, true, keys);
+        keys[7] = true;
+        assert_eq!(input.sample(400, true, keys), Some(VK_PRIOR));
+        keys[7] = false;
+        keys[6] = true;
+        assert_eq!(input.sample(600, true, keys), Some(VK_TAB));
+        assert_eq!(input.sample(750, true, keys), None);
     }
     #[test]
     fn layout() {

@@ -28,13 +28,15 @@ const WARM_DRAWS: u8 = 3;
 // VISE scripts/lib/ui_kit_game.luau READ families: game menu, script pad, frontend.
 // Keep in sync with phone::KEYS. Sample before disabling the phone controls.
 const CONTROL_PRESSED: u64 = 0x6A8DA5B50C5DE432;
-const PHONE_CONTROLS: [[u64; 3]; 6] = [
+const PHONE_CONTROLS: [[u64; 3]; 8] = [
     [0xAD7FCC5B, 0x1AF81D9E, 0xA65EBAB4], // left
     [0x65F9EC5B, 0x82A9B758, 0xDEB34313], // right
     [0x911CB09E, 0x0DC15ADD, 0x6319DB71], // up
     [0x4403F97F, 0xB1DA5574, 0x05CA7C52], // down
     [0x43DBF61F, 0x37933367, 0xC7B5340A], // select
     [0x308588E6, 0x22A3B800, 0x156F7119], // back
+    [0x110AD1D2, 0x91E9231C, 0x17BEC168], // next tab (RB)
+    [0xCBD5B26E, 0xE624C062, 0xE885EF16], // previous tab (LB)
 ];
 const EXTRA_BLOCKED: &[u64] = &[0xD596CFB0, 0x771D6E13, 0x7C0162C0, 0x4CF871D0];
 
@@ -153,7 +155,6 @@ struct Target {
     entity: [u64; 2],
     original: Option<i32>,
     attached: bool,
-    #[cfg(feature = "dev")]
     reported_pending: bool,
     confirmed: bool,
     draws: u8,
@@ -183,9 +184,9 @@ fn joaat(name: &str) -> u32 {
 }
 
 impl Handset {
-    pub unsafe fn controls(host: *const c_void) -> [bool; 6] {
+    pub unsafe fn controls(host: *const c_void) -> [bool; 8] {
         let Some(natives) = (unsafe { Natives::from_host(host) }) else {
-            return [false; 6];
+            return [false; 8];
         };
         PHONE_CONTROLS.map(|family| {
             family.into_iter().any(|id| {
@@ -241,7 +242,6 @@ impl Handset {
                 entity,
                 original: None,
                 attached: false,
-                #[cfg(feature = "dev")]
                 reported_pending: false,
                 confirmed: false,
                 draws: 0,
@@ -276,7 +276,6 @@ impl Handset {
                     );
                     return false;
                 } else {
-                    #[cfg(feature = "dev")]
                     if !target.reported_pending {
                         diag!(
                             "phone.screen pending expected={} current={current:?}",
@@ -434,7 +433,14 @@ mod tests {
         let args = &call.args[..call.arg_count as usize];
         game.calls.push((hash, args.to_vec()));
         let result = match hash {
-            CONTROL_PRESSED if matches!(args[1], 0x82A9B758 | 0x43DBF61F | 0x156F7119) => &[1][..],
+            CONTROL_PRESSED
+                if matches!(
+                    args[1],
+                    0x82A9B758 | 0x43DBF61F | 0x156F7119 | 0x91E9231C | 0xE885EF16
+                ) =>
+            {
+                &[1][..]
+            }
             PLAYER_PED => &[1, 2][..],
             RIGHT_HAND => &[3, 4],
             PHONE_MODEL | ENTITY_MODEL => &[8],
@@ -475,7 +481,7 @@ mod tests {
         let game = RefCell::new(Game::default());
         let host = host(&game);
         let held = unsafe { Handset::controls(ptr::from_ref(&host).cast()) };
-        assert_eq!(held, [false, true, false, false, true, true]);
+        assert_eq!(held, [false, true, false, false, true, true, true, true]);
     }
 
     #[test]

@@ -43,8 +43,8 @@ pub fn start() {
     let (tx, rx) = sync_channel::<String>(128);
 
     let worker = std::thread::spawn(move || {
-        let file = dir.join("PumpDump.dev.log");
-        let old = dir.join("PumpDump.dev.previous.log");
+        let file = dir.join("PumpDump.log");
+        let old = dir.join("PumpDump.previous.log");
         while let Ok(first) = rx.recv() {
             std::thread::sleep(std::time::Duration::from_millis(250));
             let _ = std::fs::create_dir_all(&dir);
@@ -69,7 +69,7 @@ pub fn start() {
         }
     });
     *OUT.lock().unwrap() = Some((tx, worker));
-    diag!("dev.start rust version={}", env!("CARGO_PKG_VERSION"));
+    diag!("session.start rust version={}", env!("CARGO_PKG_VERSION"));
 }
 #[derive(Default)]
 pub struct Frames {

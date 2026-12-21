@@ -18,11 +18,10 @@
 
 Run from the project root using GNU MinGW-w64 and Rust on PATH.
 
-- bash build.sh builds both plugin variants.
-- bash build.sh dev builds only PumpDump.dev.dll with bounded local diagnostics. Do not ship both variants in the same plugins folder.
-- bash build.sh test checks arithmetic, DLL startup, rendering, keys, persistence and the dump scenario. It runs each ASI through an isolated VISE fixture.
+- bash build.sh builds one plugin, build/PumpDump.asi, with bounded local logging.
+- bash build.sh test checks arithmetic, DLL startup, rendering, keys, persistence and the dump scenario. It runs the ASI through an isolated VISE fixture.
 - bash build.sh live checks public endpoints. Record which provider paths ran.
-- llvm-objdump -p build/PumpDump.dll checks imports.
+- llvm-objdump -p build/PumpDump.asi checks imports.
 - Compare build/preview.png to the intended layout. A test host cannot establish in-game focus, display mode or input behavior.
 
 ## Review
