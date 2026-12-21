@@ -1,110 +1,25 @@
 #pragma once
-#include "market.hpp"
+#include "feed.hpp"
 #include "ledger.hpp"
-#include <mutex>
 #include <array>
-#include <deque>
-#include <thread>
 #include <filesystem>
 #include <fstream>
-#include <optional>
-#include <algorithm>
-
 namespace pd {
-using Ms = unsigned long long;
-inline Ms now(){return GetTickCount64();}
-struct Order {
-    std::string mint, symbol;
-    bool buy;
-    double fraction, reference;
-    Ms time;
-};
-struct Feed {
-    std::mutex lock;
-    bool active=false, busy=false;
-    std::string focus;
-    std::vector<Coin> rows;
-    std::map<std::string,Coin> latest;
-    std::map<std::string,std::deque<double>> history;
-    std::map<std::string,Ms> stamps;
-    double rate=0;
-    Ms rateAt=0, listAt=0;
-    std::optional<Order> order;
-    std::optional<std::pair<Order,Coin>> result;
-
-    void record(const Coin& c,Ms t){
-        if(c.mint.empty() || !(c.price>0) || !std::isfinite(c.price))return;
-        latest[c.mint]=c;
-        stamps[c.mint]=t;
-        auto& h=history[c.mint];
-        h.push_back(c.price);
-        if(h.size()>100)h.pop_front();
-        for(auto& row:rows)if(row.mint==c.mint)row=c;
-    }
-    void run(){
-        Ms nextRate=0,nextList=0,nextFocus=0,nextRequest=0;
-        std::string last;
-        for(;;){
-            Sleep(90);
-            std::unique_lock guard(lock);
-            Ms t=now();
-            if((!active&&!order)||t<nextRequest)continue;
-            if(last!=focus){last=focus;nextFocus=0;}
-            bool fill=order.has_value();
-            if(fill && t<order->time+1500)continue;
-            bool fx=t>=nextRate;
-            bool detail=fill||(!fx&&!focus.empty()&&t>=nextFocus);
-            if(!detail&&!fx&&(t<nextList||!focus.empty()))continue;
-            std::string id=fill?order->mint:focus;
-            busy=true;
-            guard.unlock();
-            Coin c{};
-            double r=0;
-            std::vector<Coin> data;
-            try {
-                if(detail)c=quote(id);
-                else if(fx)r=solUsd();
-                else data=list();
-            }catch(...){}
-            guard.lock();
-            Ms end=now();
-            busy=false;
-            nextRequest=end+400;
-            if(detail){
-                nextFocus=end+3000;
-                if(c.mint==id)record(c,end);
-                if(fill){result=std::make_pair(*order,c);order.reset();}
-            }else if(fx){
-                if(std::isfinite(r)&&r>0){rate=r;rateAt=end;}
-                nextRate=end+(r>0?60000:15000);
-            }else{
-                nextList=end+(focus.empty()?45000:120000);
-                if(!data.empty()){
-                    rows=std::move(data);
-                    for(auto& item:rows)record(item,end);
-                    listAt=end;
-                    if(latest.size()>512){
-                        for(auto i=latest.begin();i!=latest.end();){
-                            if(i->first!=focus&&end-stamps[i->first]>600000){
-                                history.erase(i->first);stamps.erase(i->first);i=latest.erase(i);
-                            }else ++i;
-                        }
-                    }
-                }
-            }
-        }
-    }
-};
 struct App {
     Feed feed;
     Ledger wallet;
     std::filesystem::path file;
     bool locked=false,detail=false,buy=true;
-    int tab=0,index=0,size=1;
+    int tab=0,index=0,size=1,profileRow=0;
+    bool presets=false, deposit=true;
+    int bid=2,ask=3;
+    static constexpr std::array<double,9> sizes{.01,.05,.1,.25,.5,1,2,5,10};
+    static constexpr std::array<int,4> percents{10,25,50,100};
+    double amount()const{return sizes[bid];}
     std::string notice;
     Ms until=0;
     double fraction()const{return std::array<double,4>{.1,.25,.5,1.}[size];}
-    bool fresh()const{return feed.rate>0&&now()-feed.rateAt<150000;}
+    bool fresh()const{return feed.active&&!feed.rateFailed&&feed.rate>0&&now()-feed.rateAt<150000;}
     void say(std::string s){notice=std::move(s);until=now()+5500;}
     void load(std::filesystem::path path){
         file=path;
@@ -114,12 +29,21 @@ struct App {
             std::ifstream in(file,std::ios::binary);
             std::string data((std::istreambuf_iterator<char>(in)),{});
             locked=!in||!wallet.restore(data);
+            if(!locked){
+                auto json=nlohmann::json::parse(data);
+                auto read=[&](const char* k,int max,int def){
+                    return json[k].is_number_integer()&&json[k]>=0&&json[k]<max?json[k].get<int>():def;
+                };
+                bid=read("quickBuy",sizes.size(),bid);ask=read("quickSell",percents.size(),ask);
+            }
         }else locked=bool(ec);
     }
     bool commit(const Ledger& candidate){
         auto temp=file;temp+=L".tmp";
         std::ofstream out(temp,std::ios::binary|std::ios::trunc);
-        out<<candidate.serialize();out.close();
+        auto json=nlohmann::json::parse(candidate.serialize());
+        json["quickBuy"]=bid;json["quickSell"]=ask;
+        out<<json.dump();out.close();
         if(!out||!MoveFileExW(temp.c_str(),file.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){
             say("Save failed - cancelled");return false;
         }
@@ -150,41 +74,63 @@ struct App {
         }
         return result;
     }
+    void visible(bool show){
+        if(show&&!feed.active)profileRow=0;
+        if(!show&&(feed.order||feed.result))say("Hidden · order cancelled");
+        feed.visible(show);
+    }
+    void setPreset(int delta){
+        int prevBuy=bid,prevSell=ask;
+        if(buy)bid=(bid+delta+int(sizes.size()))%int(sizes.size());
+        else ask=(ask+delta+4)%4;
+        if(locked||!commit(wallet)){bid=prevBuy;ask=prevSell;}
+    }
     void key(int k){
         if(k==VK_BACK||k==VK_ESCAPE){
-            if(detail){detail=false;feed.focus.clear();}
-            else feed.active=false;
+            if(detail){detail=false;feed.focus.clear();feed.quoteFailed=false;}
+            else visible(false);
             return;
         }
         int x=(k==VK_RIGHT)-(k==VK_LEFT),y=(k==VK_DOWN)-(k==VK_UP);
+        if(!detail&&x){tab=(tab+3+x)%3;index=profileRow=0;until=0;return;}
         if(!detail&&tab!=2){
             auto rows=items();
             index=std::clamp(index+y,0,std::max(0,int(rows.size())-1));
             if(k==VK_RETURN&&!rows.empty()){
                 auto c=rows[index];
-                feed.focus=c.mint;detail=true;buy=tab==0;
+                feed.focus=c.mint;feed.quoteFailed=false;detail=true;buy=tab==0;until=0;
                 if(!feed.latest.count(c.mint))feed.latest[c.mint]=c;
-                return;
             }
-        }
-        if(!detail&&x){tab=(tab+3+x)%3;index=0;buy=true;return;}
-        if(!detail&&tab!=2)return;
-        if(detail&&x)buy=!buy;
-        if(!detail&&tab==2&&y){
-            int slot=((buy?0:4)+size+y+8)%8;buy=slot<4;size=slot%4;
-        }else size=(size+y+4)%4;
-        if(k!=VK_RETURN||feed.order||feed.result||locked)return;
-        if(!fresh()){say("Waiting for SOL/USD");return;}
-        if(!detail){
-            Ledger next=wallet;
-            if(!next.exchange(buy,fraction(),feed.rate))say("Insufficient balance");
-            else if(commit(next))say(buy?"Converted to SOL":"Converted to USD");
             return;
         }
+        if(!detail){
+            int count=presets?3:4;
+            profileRow=(profileRow+y+count)%count;
+            if(k!=VK_RETURN)return;
+            if(profileRow==0){presets=!presets;return;}
+            if(presets){buy=profileRow==1;setPreset(1);return;}
+            if(profileRow==1){deposit=!deposit;return;}
+            if(profileRow==2){size=(size+1)%4;return;}
+            if(feed.order||feed.result||locked)return;
+            if(!fresh()){say("SOL/USD unavailable");return;}
+            Ledger next=wallet;
+            if(!next.exchange(deposit,fraction(),feed.rate))say("Insufficient balance");
+            else if(commit(next))say(deposit?"Converted to SOL":"Converted to USD");
+            return;
+        }
+        if(x)buy=!buy;
+        if(y)setPreset(y);
+        if(k!=VK_RETURN||feed.order||feed.result||locked)return;
+        if(!fresh()){say("Waiting for SOL/USD");return;}
         auto& c=feed.latest.at(feed.focus);
-        if(!(c.price>0)||now()-feed.stamps[c.mint]>20000){say("Waiting for fresh price");return;}
-        if(buy?wallet.sol<=0:!wallet.positions.count(c.mint)){say(buy?"Get SOL in Swap first":"No position");return;}
-        feed.order=Order{c.mint,c.symbol,buy,fraction(),c.price,now()};
+        if(feed.quoteFailed||!(c.price>0)||!feed.stamps[c.mint]||now()-feed.stamps[c.mint]>20000){
+            say("Waiting for fresh price");return;
+        }
+        if(buy?wallet.sol<amount():!wallet.positions.count(c.mint)){
+            say(buy?"Get SOL in Profile":"No position");return;
+        }
+        double part=buy?amount()/wallet.sol:percents[ask]/100.;
+        feed.order=Order{c.mint,c.symbol,buy,part,c.price,now()};
     }
 };
 }

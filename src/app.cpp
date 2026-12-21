@@ -17,7 +17,7 @@ LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             {
                 Graphics g(&canvas);
                 std::lock_guard guard(a->feed.lock);
-                View{g}.draw(*a);
+                if(a->feed.active)View{g}.draw(*a);
             }
             Graphics target(dc);
             target.SetInterpolationMode(InterpolationModeHighQualityBicubic);
@@ -52,6 +52,8 @@ DWORD WINAPI launch(void* module){
             else a->load(dir/L"paper.json");
         }else a->locked=true;
         std::thread([a]{a->feed.run();}).detach();
+        std::thread([a]{a->feed.images();}).detach();
+        bool opened=false;
         bool pressed[256]{};
         Ms paint=0;
         int oldW=0;
@@ -67,17 +69,18 @@ DWORD WINAPI launch(void* module){
             bool visible=false;
             {
                 std::lock_guard guard(a->feed.lock);
-                a->finish();
+                a->visible(front&&opened);
                 for(int k:{VK_F7,VK_LEFT,VK_RIGHT,VK_UP,VK_DOWN,VK_RETURN,VK_BACK,VK_ESCAPE}){
                     bool down=(GetAsyncKeyState(k)&0x8000)!=0;
                     if(front&&down&&!pressed[k]){
-                        if(k==VK_F7)a->feed.active=!a->feed.active;
-                        else if(a->feed.active)a->key(k);
+                        if(k==VK_F7)a->visible(opened=!opened);
+                        else if(a->feed.active){a->key(k);opened=a->feed.active;}
                         paint=0;
                     }
                     pressed[k]=down;
                 }
                 visible=front&&a->feed.active;
+                if(visible)a->finish();
             }
             if(visible&&now()>=paint){
                 POINT p{rect.right,0};ClientToScreen(game,&p);
@@ -85,7 +88,7 @@ DWORD WINAPI launch(void* module){
                 int w=h/2;
                 if(oldW!=w){SetWindowRgn(overlay,CreateRoundRectRgn(0,0,w+1,h+1,w/6,w/6),TRUE);oldW=w;}
                 SetWindowPos(overlay,HWND_TOPMOST,p.x-w-24,p.y+(rect.bottom-h)/2,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
-                InvalidateRect(overlay,nullptr,FALSE);paint=now()+180;
+                InvalidateRect(overlay,nullptr,FALSE);paint=now()+100;
             }else if(!visible&&IsWindowVisible(overlay))ShowWindow(overlay,SW_HIDE);
             Sleep(front?16:100);
         }

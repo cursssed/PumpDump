@@ -7,9 +7,11 @@
 #include <winhttp.h>
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cwchar>
 #include <mutex>
 #include <string>
@@ -25,6 +27,21 @@
 
 namespace pd {
 
+class NetworkGate {
+    std::atomic<std::uint64_t> state_{0};
+
+public:
+    void enable(bool enabled) {
+        auto state = state_.load();
+        while (static_cast<bool>(state & 1) != enabled &&
+               !state_.compare_exchange_weak(state, state + 1)) {}
+    }
+
+    std::uint64_t state() const { return state_.load(); }
+};
+
+inline thread_local NetworkGate* gate = nullptr;
+
 struct Coin {
     std::string mint, symbol, name;
     double price = 0;
@@ -37,6 +54,13 @@ namespace market_detail {
 
 using Json = nlohmann::json;
 using Clock = std::chrono::steady_clock;
+
+struct NetworkOperation {
+    const NetworkGate* owner = gate;
+    std::uint64_t initial = owner ? owner->state() : 1;
+
+    bool active() const { return !owner || ((initial & 1) && owner->state() == initial); }
+};
 
 struct HttpHandle {
     HINTERNET value;
@@ -99,49 +123,125 @@ inline Provider coinbase{L"api.coinbase.com"};
 inline Provider kraken{L"api.kraken.com"};
 inline Provider coingecko{L"api.coingecko.com"};
 
-inline Json get(Provider& provider, const std::wstring& path) {
-    if (!provider.ready()) return {};
+struct Event {
+    HANDLE value = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    ~Event() {
+        if (value) CloseHandle(value);
+    }
+};
+
+struct Transfer {
+    const HINTERNET request;
+    Event completed;
+    Event closed;
+    std::atomic<DWORD> status{};
+    std::atomic<DWORD> bytes{};
+    char buffer[8192];
+    bool attached = false;
+
+    explicit Transfer(HINTERNET handle) : request(handle) {}
+    ~Transfer() {
+        if (request) WinHttpCloseHandle(request);
+        if (attached) WaitForSingleObject(closed.value, INFINITE);
+    }
+
+    static void CALLBACK notify(HINTERNET, DWORD_PTR context, DWORD event, void*, DWORD length) {
+        if (!context) return;
+        auto& self = *reinterpret_cast<Transfer*>(context);
+        if (event == WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING) {
+            SetEvent(self.closed.value);
+        } else {
+            self.bytes.store(length);
+            self.status.store(event);
+            SetEvent(self.completed.value);
+        }
+    }
+
+    bool attach() {
+        if (!request || !completed.value || !closed.value) return false;
+        auto context = reinterpret_cast<DWORD_PTR>(this);
+        if (!WinHttpSetOption(request, WINHTTP_OPTION_CONTEXT_VALUE, &context, sizeof(context))) {
+            return false;
+        }
+        attached = WinHttpSetStatusCallback(request, notify,
+            WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS | WINHTTP_CALLBACK_FLAG_HANDLES, 0)
+            != WINHTTP_INVALID_STATUS_CALLBACK;
+        return attached;
+    }
+
+    bool wait(bool started, DWORD expected, const NetworkOperation& operation,
+              Clock::time_point deadline) const {
+        if (!started && GetLastError() != ERROR_IO_PENDING) return false;
+        while (operation.active() && Clock::now() < deadline) {
+            const auto result = WaitForSingleObject(completed.value, 25);
+            if (result == WAIT_OBJECT_0) return operation.active() && status.load() == expected;
+            if (result != WAIT_TIMEOUT) return false;
+        }
+        return false;
+    }
+};
+
+inline std::string download(Provider& provider, const std::wstring& path,
+                            const NetworkOperation& operation, const wchar_t* headers,
+                            std::size_t limit, std::wstring* redirect = nullptr) {
+    if (!operation.active() || !provider.ready()) return {};
     static const HttpHandle session{
         WinHttpOpen(L"PumpDump/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)
+                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC)
     };
     if (!session) return {};
 
     const HttpHandle connection{WinHttpConnect(session.value, provider.host,
                                                INTERNET_DEFAULT_HTTPS_PORT, 0)};
     if (!connection) return {};
-    const HttpHandle request{
+    Transfer transfer{
         WinHttpOpenRequest(connection.value, L"GET", path.c_str(), nullptr,
                            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                            WINHTTP_FLAG_SECURE)
     };
-    if (!request || !WinHttpSetTimeouts(request.value, 1500, 2500, 2000, 2500)) return {};
+    const auto request = transfer.request;
+    if (!transfer.attach() || !WinHttpSetTimeouts(request, 1500, 2500, 2000, 2500)) return {};
 
     DWORD redirects = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
-    WinHttpSetOption(request.value, WINHTTP_OPTION_REDIRECT_POLICY, &redirects, sizeof(redirects));
-    constexpr auto headers = L"Accept: application/json\r\n";
-    if (!WinHttpSendRequest(request.value, headers, DWORD(-1), WINHTTP_NO_REQUEST_DATA,
-                            0, 0, 0) ||
-        !WinHttpReceiveResponse(request.value, nullptr)) return {};
+    if (!WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &redirects, sizeof(redirects)) ||
+        !operation.active()) return {};
+    const auto deadline = Clock::now() + std::chrono::seconds(5);
+    if (!transfer.wait(WinHttpSendRequest(request, headers, DWORD(-1), WINHTTP_NO_REQUEST_DATA,
+                                         0, 0, reinterpret_cast<DWORD_PTR>(&transfer)),
+                       WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE, operation, deadline) ||
+        !transfer.wait(WinHttpReceiveResponse(request, nullptr),
+                       WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE, operation, deadline)) return {};
 
     DWORD status = 0, statusSize = sizeof(status);
-    if (!WinHttpQueryHeaders(request.value, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+    if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                              WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
                              WINHTTP_NO_HEADER_INDEX)) return {};
-    if (status == 429) provider.throttle(request.value);
+    if (status == 429) provider.throttle(request);
+    if (redirect && status >= 300 && status < 400) {
+        wchar_t target[512]{};
+        DWORD size = sizeof(target);
+        if (WinHttpQueryHeaders(request, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX,
+                                target, &size, WINHTTP_NO_HEADER_INDEX)) *redirect = target;
+    }
     if (status != 200) return {};
 
-    const auto deadline = Clock::now() + std::chrono::seconds(3);
     std::string body;
-    char buffer[8192];
-    while (Clock::now() < deadline) {
-        DWORD received = 0;
-        if (!WinHttpReadData(request.value, buffer, sizeof(buffer), &received)) return {};
-        if (received == 0) return Json::parse(body, nullptr, false);
-        if (body.size() + received > 2 * 1024 * 1024) return {};
-        body.append(buffer, received);
+    while (operation.active()) {
+        if (!transfer.wait(WinHttpReadData(request, transfer.buffer, sizeof(transfer.buffer), nullptr),
+                           WINHTTP_CALLBACK_STATUS_READ_COMPLETE, operation, deadline)) return {};
+        const auto received = transfer.bytes.load();
+        if (received == 0) return body;
+        if (body.size() + received > limit) return {};
+        body.append(transfer.buffer, received);
     }
     return {};
+}
+
+inline Json get(Provider& provider, const std::wstring& path, const NetworkOperation& operation) {
+    const auto body = download(provider, path, operation, L"Accept: application/json\r\n",
+                               2 * 1024 * 1024);
+    if (body.empty() || !operation.active()) return {};
+    return Json::parse(body, nullptr, false);
 }
 
 inline const Json& field(const Json& item, const char* key) {
@@ -198,9 +298,10 @@ inline void upsert(std::vector<Coin>& coins, Coin coin) {
     }
 }
 
-inline std::vector<Coin> dexList(const wchar_t* path, std::string_view exchange) {
+inline std::vector<Coin> dexList(const wchar_t* path, std::string_view exchange,
+                                const NetworkOperation& operation) {
     std::vector<Coin> coins;
-    const auto document = get(dex, path);
+    const auto document = get(dex, path, operation);
     const auto& pairs = field(document, "pairs");
     if (pairs.is_array()) {
         for (const auto& pair : pairs) {
@@ -214,9 +315,10 @@ inline std::vector<Coin> dexList(const wchar_t* path, std::string_view exchange)
     return coins;
 }
 
-inline std::vector<Coin> geckoPools(const std::wstring& path, std::string_view mint = {}) {
+inline std::vector<Coin> geckoPools(const std::wstring& path, const NetworkOperation& operation,
+                                   std::string_view mint = {}) {
     std::vector<Coin> coins;
-    const auto document = get(gecko, path + L"?include=base_token");
+    const auto document = get(gecko, path + L"?include=base_token", operation);
     const auto& pools = field(document, "data");
     const auto& tokens = field(document, "included");
     if (!pools.is_array() || !tokens.is_array()) return coins;
@@ -249,11 +351,13 @@ inline std::vector<Coin> geckoPools(const std::wstring& path, std::string_view m
 
 inline std::vector<Coin> list() {
     using namespace market_detail;
-    auto coins = dexList(L"/latest/dex/search?q=pumpfun", "pumpfun");
-    auto migrated = dexList(L"/latest/dex/search?q=pumpswap", "pumpswap");
+    const NetworkOperation operation;
+    auto coins = dexList(L"/latest/dex/search?q=pumpfun", "pumpfun", operation);
+    auto migrated = dexList(L"/latest/dex/search?q=pumpswap", "pumpswap", operation);
 
-    if (coins.empty()) coins = geckoPools(L"/api/v2/networks/solana/dexes/pump-fun/pools");
-    if (migrated.empty()) migrated = geckoPools(L"/api/v2/networks/solana/dexes/pumpswap/pools");
+    if (coins.empty()) coins = geckoPools(L"/api/v2/networks/solana/dexes/pump-fun/pools", operation);
+    if (migrated.empty()) migrated = geckoPools(L"/api/v2/networks/solana/dexes/pumpswap/pools", operation);
+    if (!operation.active()) return {};
     for (auto& coin : migrated) upsert(coins, std::move(coin));
     std::stable_sort(coins.begin(), coins.end(), [](const Coin& a, const Coin& b) {
         return a.cap > b.cap;
@@ -263,10 +367,11 @@ inline std::vector<Coin> list() {
 
 inline Coin quote(const std::string& mint) {
     using namespace market_detail;
+    const NetworkOperation operation;
     if (!validMint(mint)) return {};
 
     const std::wstring address(mint.begin(), mint.end());
-    const auto pairs = get(dex, L"/tokens/v1/solana/" + address);
+    const auto pairs = get(dex, L"/tokens/v1/solana/" + address, operation);
     Coin best;
     bool bestIsPump = false;
     if (pairs.is_array()) {
@@ -282,27 +387,30 @@ inline Coin quote(const std::string& mint) {
             }
         }
     }
+    if (!operation.active()) return {};
     if (best.liquidity > 0) return best;
-    auto fallback = geckoPools(L"/api/v2/networks/solana/tokens/" + address + L"/pools", mint);
+    auto fallback = geckoPools(L"/api/v2/networks/solana/tokens/" + address + L"/pools", operation, mint);
+    if (!operation.active()) return {};
     return fallback.empty() ? best : std::move(fallback.front());
 }
 
 inline double solUsd() {
     using namespace market_detail;
-    const auto spot = get(coinbase, L"/v2/prices/SOL-USD/spot");
+    const NetworkOperation operation;
+    const auto spot = get(coinbase, L"/v2/prices/SOL-USD/spot", operation);
     auto price = number(field(field(spot, "data"), "amount"));
-    if (price > 0) return price;
+    if (price > 0) return operation.active() ? price : 0;
 
-    const auto ticker = get(kraken, L"/0/public/Ticker?pair=SOLUSD");
+    const auto ticker = get(kraken, L"/0/public/Ticker?pair=SOLUSD", operation);
     const auto& closing = field(field(field(ticker, "result"), "SOLUSD"), "c");
     if (closing.is_array() && !closing.empty()) {
         price = number(closing.front());
-        if (price > 0) return price;
+        if (price > 0) return operation.active() ? price : 0;
     }
 
-    const auto simple = get(coingecko, L"/api/v3/simple/price?ids=solana&vs_currencies=usd");
+    const auto simple = get(coingecko, L"/api/v3/simple/price?ids=solana&vs_currencies=usd", operation);
     price = number(field(field(simple, "solana"), "usd"));
-    return price > 0 ? price : 0;
+    return price > 0 && operation.active() ? price : 0;
 }
 
 } // namespace pd
