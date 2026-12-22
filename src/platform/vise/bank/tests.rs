@@ -121,3 +121,16 @@ fn restore_only_verified_legacy_writes() {
         assert_eq!(state.get(), remaining);
     }
 }
+
+#[test]
+fn split_balance_is_checked_again_before_debit() {
+    // The total was $976 when shown, but the secondary balance has since changed.
+    let bank = Bank(|hash, args: &[u64]| match hash {
+        BALANCE => Ok(976),
+        DEBIT => Err(NOT_FOUND),
+        CASH if args == [0x545AA73A, 0] => Ok(700),
+        CASH if args == [0x3CC9BCDC, 0] => Ok(275),
+        _ => panic!("a mismatched balance must not be debited"),
+    });
+    assert_eq!(bank.transfer(976, -900), None);
+}

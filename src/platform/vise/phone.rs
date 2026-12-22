@@ -118,7 +118,7 @@ impl Plugin {
         let foreground = pid == std::process::id();
         let mut pressed = [false; 9];
         if foreground {
-            pressed = controller::merge(Handset::controls(host), self.controller.read(now()));
+            pressed = self.controller.controls(Handset::controls(host), now());
             for (i, key) in KEYS.iter().take(7).enumerate() {
                 pressed[i] |= GetAsyncKeyState(*key as i32) < 0;
             }

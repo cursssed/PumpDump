@@ -39,11 +39,16 @@ impl<F: Fn(u64, &[u64]) -> Result<i64, u32>> Bank<F> {
         if delta > 0 {
             return self.amount(CREDIT, &[delta as u64]);
         }
-        let amount = -delta;
+        self.debit(before, -delta)
+    }
+
+    // Adapted from @kgbcupcake's split-balance patch in PumpDump#1.
+    // Only an absent native selects the two-pathset implementation.
+    fn debit(&self, before: i64, amount: i64) -> Option<i64> {
         match (self.0)(DEBIT, &[amount as u64]) {
             // VISE books the balance asynchronously. Only the full receipt confirms it.
-            Ok(taken) if taken == amount => Some(after),
-            Err(NOT_FOUND) => self.legacy(before, amount),
+            Ok(taken) if taken == amount => Some(before - amount),
+            Err(NOT_FOUND) => self.debit_bank_buckets(before, amount),
             other => {
                 diag!("bank.debit declined result={other:?}");
                 None
@@ -58,7 +63,7 @@ impl<F: Fn(u64, &[u64]) -> Result<i64, u32>> Bank<F> {
         self.amount(CASH, &[PATHS[i], delta as u64])
     }
 
-    fn legacy(&self, total: i64, amount: i64) -> Option<i64> {
+    fn debit_bank_buckets(&self, total: i64, amount: i64) -> Option<i64> {
         let before = self.buckets()?;
         if before[0] + before[1] != total {
             return None;

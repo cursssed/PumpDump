@@ -43,7 +43,13 @@ pub(super) struct Controller {
 }
 
 impl Controller {
-    pub(super) fn read(&mut self, now: u64) -> u16 {
+    // Adapted from @kgbcupcake's XInput fallback in PumpDump#1. Merge both
+    // sources before edge detection so a mirrored press is only handled once.
+    pub(super) fn controls(&mut self, pad: [bool; 9], now: u64) -> [bool; 9] {
+        merge(pad, self.read(now))
+    }
+
+    fn read(&mut self, now: u64) -> u16 {
         if now < self.retry {
             return 0;
         }
@@ -70,8 +76,7 @@ impl Controller {
     }
 }
 
-// Merge before Input::sample so PAD and XInput share one held state and debounce.
-pub(super) fn merge(pad: [bool; 9], buttons: u16) -> [bool; 9] {
+fn merge(pad: [bool; 9], buttons: u16) -> [bool; 9] {
     let masks = [
         XINPUT_GAMEPAD_DPAD_LEFT,
         XINPUT_GAMEPAD_DPAD_RIGHT,
@@ -111,6 +116,38 @@ mod tests {
             input.sample(410, true, empty);
             assert_eq!(input.sample(430, true, merge(empty, mask)), None);
         }
+    }
+
+    #[test]
+    fn proton_phone_navigation_without_pad_events() {
+        unsafe extern "system" fn read(slot: u32, state: *mut XINPUT_STATE) -> u32 {
+            if slot != 0 {
+                return 1167;
+            }
+            (*state).Gamepad.wButtons = XINPUT_GAMEPAD_DPAD_DOWN;
+            0
+        }
+        let mut controller = Controller {
+            read: Some(read),
+            ..Default::default()
+        };
+        let mut input = Input::default();
+        let empty = [false; 9];
+        input.sample(0, true, empty);
+        let down = controller.controls(empty, 200);
+        assert_eq!(input.sample(200, true, down), Some(KEYS[3]));
+        assert_eq!(
+            input.sample(400, true, controller.controls(down, 400)),
+            None
+        );
+        // During a disconnected device's retry window, native Back still works.
+        controller.retry = 1000;
+        let mut back = empty;
+        back[5] = true;
+        assert_eq!(
+            input.sample(600, true, controller.controls(back, 600)),
+            Some(KEYS[5])
+        );
     }
 
     #[test]
