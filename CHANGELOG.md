@@ -1,6 +1,6 @@
 # Pump & Dump changelog
 
-## 0.7.0 (unreleased)
+## [0.7.0](https://github.com/cursssed/PumpDump/releases/tag/v0.7.0)
 
 ### Fixed
 

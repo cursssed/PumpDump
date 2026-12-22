@@ -65,13 +65,29 @@ Open a holding in **Portfolio**, choose **Sell** and select a percentage. Review
 
 ## Inside the app
 
-| Markets | Trading |
-| :--- | :--- |
-| <img src="docs/images/coins.png" width="480" alt="Market tabs and memecoin rankings"> | <img src="docs/images/trade.png" width="480" alt="Price chart and open position"> |
-| Browse Pump.fun and PumpSwap tokens, major crypto and tokenized stocks. Switch between **Trending**, **Movers**, **New** and **Most holders**. | Follow five-minute price history and see your open position change in USD. Tokenized stock prices can differ from the underlying shares. |
-| **Wallet** | **Profile** |
-| <img src="docs/images/wallet.png" width="480" alt="BuckMe and SOL exchange"> | <img src="docs/images/profile.png" width="480" alt="Profile with profit and loss history"> |
-| Check the SOL rate, exchange BuckMe and get a receipt when you withdraw. | Track realized P&L in SOL, win rate and your last 500 fills. |
+### Markets
+
+<img src="docs/images/coins.png" width="100%" alt="Market tabs and memecoin rankings">
+
+Browse Pump.fun and PumpSwap tokens, major crypto and tokenized stocks. Switch between **Trending**, **Movers**, **New** and **Most holders**.
+
+### Trading
+
+<img src="docs/images/trade.png" width="100%" alt="Price chart and open position">
+
+Follow five-minute price history and see your open position change in USD. Tokenized stock prices can differ from the underlying shares.
+
+### Wallet
+
+<img src="docs/images/wallet.png" width="100%" alt="BuckMe and SOL exchange">
+
+Check the SOL rate, exchange BuckMe and get a receipt when you withdraw.
+
+### Profile
+
+<img src="docs/images/profile.png" width="100%" alt="Profile with profit and loss history">
+
+Track realized P&L in SOL, win rate and your last 500 fills.
 
 ## Story saves and backups
 
