@@ -1,14 +1,27 @@
-<h1 align="center"><img src="docs/images/icon.png" width="38" alt=""> Pump &amp; Dump</h1>
 
 <p align="center">
-  <strong>Trade live markets from your in-game phone.</strong><br>
-  Fund your wallet with BuckMe, catch a rally and see what you kept after the drop.<br>
-  All trades are simulated. No real money, crypto wallet or API keys required.
+<img src="docs/images/icon.png" width="140" alt="Pump & Dump" />
+</p>
+
+<h1 align="center">Pump & Dump</h1>
+
+<p align="center">
+<b>A memecoin trading terminal in-game phone.</b><br>
+Live market quotes. Fake money. Real adrenaline.<br>
+No Solana wallet. No API keys.
 </p>
 
 <p align="center">
-  <a href="https://github.com/cursssed/PumpDump/releases/latest/download/PumpDump.asi"><img src="https://img.shields.io/badge/Download_PumpDump.asi-83EBAA?style=for-the-badge&logo=windows&logoColor=101713" alt="Download PumpDump.asi"></a>
-  <a href="https://github.com/cursssed/PumpDump/releases/latest"><img src="https://img.shields.io/github/v/release/cursssed/PumpDump?style=for-the-badge&label=Release&labelColor=202329&color=34383F" alt="Latest release"></a>
+<a href="https://github.com/cursssed/PumpDump/releases/latest/download/PumpDump.asi"><img src="https://img.shields.io/badge/Download_PumpDump.asi-22C55E?style=for-the-badge&logo=windows&logoColor=white" alt="Download PumpDump.asi"/></a>
+<a href="#installation"><img src="https://img.shields.io/badge/How_to_install-1c1c1f?style=for-the-badge" alt="How to install"/></a>
+</p>
+
+<p align="center">
+<a href="https://github.com/cursssed/PumpDump/releases/latest"><img src="https://img.shields.io/github/v/release/cursssed/PumpDump?style=flat-square&color=1c1c1f&label=version" alt="Version"/></a>
+<a href="https://github.com/cursssed/PumpDump/releases"><img src="https://img.shields.io/github/downloads/cursssed/PumpDump/total?style=flat-square&color=1c1c1f&label=downloads" alt="Downloads"/></a>
+<a href="https://github.com/cursssed/PumpDump/stargazers"><img src="https://img.shields.io/github/stars/cursssed/PumpDump?style=flat-square&color=1c1c1f&label=stars" alt="Stars"/></a>
+<img src="https://img.shields.io/badge/platform-Windows_x64-1c1c1f?style=flat-square" alt="Platform"/>
+<img src="https://img.shields.io/badge/built_with-Rust-1c1c1f?style=flat-square&logo=rust" alt="Rust"/>
 </p>
 
 <p align="center">
