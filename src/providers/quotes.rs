@@ -147,3 +147,35 @@ pub(super) fn confirmed_loss(mint: &str, pairs: &Value, doc: &Value) -> Option<C
         ..Default::default()
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gecko_cache_is_display_only_and_expires() {
+        let mut market = Market::new();
+        // Make a network miss deterministic without calling a public provider.
+        market.client = None;
+        let mint = "fixture";
+        let doc = serde_json::json!({"data": ["display-only"]});
+        let cache = |at| {
+            market
+                .gecko_docs
+                .lock()
+                .unwrap()
+                .insert(mint.into(), (at, doc.clone()));
+        };
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(async {
+                cache(Instant::now());
+                assert_eq!(market.gecko_doc(mint, false).await, doc);
+                assert!(market.gecko_doc(mint, true).await.is_null());
+                assert!(market.gecko_doc("unrelated", false).await.is_null());
+                cache(Instant::now() - Duration::from_secs(9));
+                assert!(market.gecko_doc(mint, false).await.is_null());
+            });
+    }
+}
