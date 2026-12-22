@@ -17,7 +17,7 @@ Describe what you expected and what happened instead. Include any message shown 
 ## Setup
 
 - Pump & Dump version or commit and game profile
-- Windows, VODKA and VISE versions
+- Operating system, VODKA and VISE versions. On Linux, include the Wine or Proton version.
 - Keyboard or controller model, connection and custom bindings
 - Other phone or input mods, if any
 

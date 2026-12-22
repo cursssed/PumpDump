@@ -1,33 +1,26 @@
 # Working on Pump & Dump
 
-## Start with the goal
+## Scope and history
 
-- Check the current branch, user edits and scope. Preserve unrelated work. Read AGENTS.local.md if present and keep it private.
-- Use Bash via the Windows profile. Keep commits local unless the owner explicitly requests publication. Keep the upstream CONTRIBUTING.md copy intact. Its VODKA-specific release and PR instructions concern upstream work.
-- Assign independent implementation and verification tasks only when authorized. Keep the black-box tester on the compiled sandbox and public command description. The coordinator reviews diffs and owns integration.
-- Trace a change from the provider through the quote cache, order state, persistence and rendered result. Include the smallest regression test that reproduces a failure.
+- Check the active branch, requested base and working tree before editing. Preserve unrelated work and local instructions. Keep private machine settings out of Git.
+- Follow the requested commit and publication scope. A branch push, a pull request and a release are separate actions. Pushing a version tag triggers the [release workflow](.github/workflows/release.yml).
+- Credit adapted contributions and preserve third-party notices. Follow [CONTRIBUTING.md](CONTRIBUTING.md) when preparing a change for review.
 
-## Protect players
+## Code boundaries
 
-- Keep trading fictional. Never collect keys, sign transactions, edit game saves, patch the host or send wallet state to providers. Use a disposable fixture for tests. Never replace a running installation.
-- Preserve the one-DLL deployment and system-only imports. Keep network calls off the render and game threads. Do not fetch a list while a coin is in focus. Respect provider cooldowns and freshness checks.
-- Keep DLL startup minimal. Only VISE script callbacks may touch native phone resources. Hot unload is unsupported.
-- Avoid personal paths, credentials, local caches, saves, binaries and game content in Git.
+Use the [code map](docs/architecture.md) to locate the owning module. Keep modules focused on one responsibility. Extract shared behavior when two screens or providers need it.
 
-## Source layout
+- Keep trade calculations in `domain`, navigation and order state in `app`, and rendering in `ui`. A screen draws the state supplied by the app.
+- Keep VISE calls in `platform/vise`. Access phone resources and BuckMe on the script tick. Preserve the single `PumpDump.asi` installation and compatibility with VISE 0.9.5.
+- Keep provider I/O in the background worker. Release the app lock before awaiting a request. Discard responses from inactive sessions. Preserve request priorities, cooldowns and fresh execution quotes.
+- Keep trades fictional. Never collect wallet credentials, sign transactions or transmit player balances, order history or saves. Update the README when network destinations change.
 
-Follow the [code map](docs/architecture.md). Keep trading math in domain, navigation and order state in app, screen drawing in ui, and VISE calls in platform. Place new features in focused modules. Preserve the story save contract and test compatibility when changing storage.
+## Saves and player safety
 
-## Command map
+- Use the VISE story API. Preserve the save identifier, existing ledger fields, key location and snapshot formats. Test old saves and story switching with disposable fixtures.
+- Confirm the story generation and balance before transferring funds. Only a missing debit native permits the legacy path. An ambiguous transfer must lock trading until reload.
+- Leave real saves, installed plugins and private logs untouched during tests. Keep generated artifacts and personal data out of commits.
 
-Run from the project root using GNU MinGW-w64 and Rust on PATH.
+## Verification
 
-- bash build.sh builds one plugin, build/PumpDump.asi, with bounded local logging.
-- bash build.sh test checks arithmetic, DLL startup, rendering, keys, persistence and the dump scenario. It runs the ASI through an isolated VISE fixture.
-- bash build.sh live checks public endpoints. Record which provider paths ran.
-- llvm-objdump -p build/PumpDump.asi checks imports.
-- Compare build/preview.png to the intended layout. A test host cannot establish in-game focus, display mode or input behavior.
-
-## Review
-
-Report observed results, unverified hardware and pending in-game tests. For PRs, credit upstream authors and disclose implementation and review tools accurately, following CONTRIBUTING.md. Do not open a PR without permission.
+Choose checks that exercise the change. See [building and testing](README.md#building-and-testing) for commands and [the contribution guide](CONTRIBUTING.md#verify-the-affected-behavior) for examples. Check the final diff and report failures, skipped checks and any remaining in-game verification. Distinguish simulated host results from tests on a real game or controller.

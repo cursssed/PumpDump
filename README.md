@@ -90,7 +90,7 @@ Exchange in-game BuckMe dollars for simulated SOL, and withdraw back to BuckMe w
 
 ### Light and safe
 
-One DLL, system-only imports. No Electron, no Node.js, no bundled SDKs. Network calls stay off the render and game threads, and the app never collects keys, signs transactions or touches your game saves.
+Install one plugin, `PumpDump.asi`. Network requests run in the background. VISE links the simulated account to your story save. The app never asks for wallet credentials or signs blockchain transactions.
 
 ---
 
@@ -257,6 +257,7 @@ Tested on Windows x64 in Git Bash with Rust 1.100.1, the `x86_64-pc-windows-gnu`
 bash build.sh        # build/PumpDump.asi
 bash build.sh test   # unit tests + standalone VISE test host
 bash build.sh live   # live provider checks
+cargo run --locked --release --example gallery --features gallery  # offline phone screens
 ```
 
 The default command builds `build/PumpDump.asi`. The `test` command runs unit tests and loads the plugin in a standalone VISE test host. The host opens the app and contacts public data providers. The rendering test writes a preview with sample data to `build/preview.png`. The `live` command checks quotes and icon downloads and saves the market lists to `build/markets.png`.
@@ -276,7 +277,9 @@ Pushing a version tag such as `v0.6.0` runs the [Windows release workflow](.gith
 
 App registration and frame uploads use [VISE GameUI](https://github.com/letilav0/VISE/blob/5f08670876891d680828b344b8e0f765ee5199f9/docs/ui/c-abi.md). Handset rendering adapts dazacode's [Phone Kit](https://github.com/dazacode/phone-kit) and draws on research by vise-trailer and Palmshift. See `PHONE-KIT-LICENSE` and `VISE-LICENSE`.
 
-`CONTRIBUTING.md` is an unchanged copy from [VODKA](https://github.com/skuza-oss/vodka/blob/da4549a766325faecbd58d7c0b830b1614d2b44b/CONTRIBUTING.md). Its internal links refer to the upstream repository. See `VODKA-LICENSE` for the original document's license.
+[@kgbcupcake](https://github.com/kgbcupcake) contributed the original [Proton controller and split BuckMe balance fixes](https://github.com/cursssed/PumpDump/issues/1). See the [changelog](CHANGELOG.md) for the adapted changes.
+
+The original contribution guide came from [VODKA](https://github.com/skuza-oss/vodka/blob/da4549a766325faecbd58d7c0b830b1614d2b44b/CONTRIBUTING.md). See [VODKA-LICENSE](VODKA-LICENSE) for its license.
 
 Pump & Dump is a game mod with simulated trading. It is not financial advice and does not trade real assets.
 

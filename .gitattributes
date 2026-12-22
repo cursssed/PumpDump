@@ -1,3 +1,3 @@
-CONTRIBUTING.md -text
+CONTRIBUTING.md text eol=lf
 VODKA-LICENSE -text
 build.sh text eol=lf
