@@ -23,4 +23,4 @@ Use the [code map](docs/architecture.md) to locate the owning module. Keep modul
 
 ## Verification
 
-Choose checks that exercise the change. See [building and testing](README.md#building-and-testing) for commands and [the contribution guide](CONTRIBUTING.md#verify-the-affected-behavior) for examples. Check the final diff and report failures, skipped checks and any remaining in-game verification. Distinguish simulated host results from tests on a real game or controller.
+Choose checks that exercise the change. See [building and testing](CONTRIBUTING.md#building-and-testing) for commands and [the contribution guide](CONTRIBUTING.md#verify-the-affected-behavior) for examples. Check the final diff and report failures, skipped checks and any remaining in-game verification. Distinguish simulated host results from tests on a real game or controller.
