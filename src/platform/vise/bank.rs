@@ -42,8 +42,12 @@ impl<F: Fn(u64, &[u64]) -> Result<i64, u32>> Bank<F> {
         self.debit(before, -delta)
     }
 
-    // Adapted from @kgbcupcake's split-balance patch in PumpDump#1.
-    // Only an absent native selects the two-pathset implementation.
+    // @kgbcupcake, https://github.com/cursssed/PumpDump/issues/1
+    // Original adaptation 1816110, VISE integration d103fc4.
+    // BuckMe shows both pathsets. Checking the primary alone rejected valid
+    // purchases on split balances. VISE 0.9.5 lacks BANK_DEBIT, so only
+    // NOT_FOUND permits raw writes. Retrying an ambiguous native result could
+    // debit the same funds twice while the game is still posting the first debit.
     fn debit(&self, before: i64, amount: i64) -> Option<i64> {
         match (self.0)(DEBIT, &[amount as u64]) {
             // VISE books the balance asynchronously. Only the full receipt confirms it.

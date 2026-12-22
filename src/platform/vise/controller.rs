@@ -43,8 +43,11 @@ pub(super) struct Controller {
 }
 
 impl Controller {
-    // Adapted from @kgbcupcake's XInput fallback in PumpDump#1. Merge both
-    // sources before edge detection so a mirrored press is only handled once.
+    // @kgbcupcake, https://github.com/cursssed/PumpDump/issues/1
+    // Original adaptation 1816110, VISE integration d103fc4.
+    // Proton can expose an XInput pad while the game's PAD reports no phone
+    // buttons. Merge before edge detection so mirrored input fires only once.
+    // Only A confirms via XInput. Start must not accidentally submit an order.
     pub(super) fn controls(&mut self, pad: [bool; 9], now: u64) -> [bool; 9] {
         merge(pad, self.read(now))
     }
