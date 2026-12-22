@@ -1,6 +1,6 @@
 //! BuckMe access on the VISE script tick. Never retry a failed transaction as a raw debit.
 use super::StoryHost;
-use crate::{handset::Natives, story::MAX_BANK};
+use super::{handset::Natives, story::MAX_BANK};
 
 const BALANCE: u64 = 0x5649534542414E4B;
 const ROOM: u64 = 0x56495345424B524D;

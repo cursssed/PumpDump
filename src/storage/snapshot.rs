@@ -1,7 +1,7 @@
 //! Portable authenticated envelopes for VISE blobs and large snapshots.
 //! VISE save blob v1: magic, version, storage kind, SHA-256 of gzip bytes,
 //! then the gzip stream for inline saves. External names derive only from the digest.
-use crate::model::Ledger;
+use crate::domain::Ledger;
 use chacha20poly1305::{
     aead::{rand_core::RngCore, Aead, OsRng},
     KeyInit, XChaCha20Poly1305, XNonce,
@@ -224,7 +224,7 @@ pub fn decode(dir: &Path, payload: &[u8]) -> Option<Ledger> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Trade;
+    use crate::domain::Trade;
 
     #[test]
     fn inline_and_corrupt_blobs() {

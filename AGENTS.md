@@ -14,6 +14,10 @@
 - Keep DLL startup minimal. Only VISE script callbacks may touch native phone resources. Hot unload is unsupported.
 - Avoid personal paths, credentials, local caches, saves, binaries and game content in Git.
 
+## Source layout
+
+Follow the [code map](docs/architecture.md). Keep trading math in domain, navigation and order state in app, screen drawing in ui, and VISE calls in platform. Place new features in focused modules. Preserve the story save contract and test compatibility when changing storage.
+
 ## Command map
 
 Run from the project root using GNU MinGW-w64 and Rust on PATH.

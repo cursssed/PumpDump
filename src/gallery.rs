@@ -1,48 +1,16 @@
 //! Offline gallery rendered through the handset drawing code, without a running game.
 use crate::{
-    market::{CRYPTO, STOCKS},
-    model::App,
-    now, view, Coin, Order,
+    app::App,
+    now,
+    providers::{CRYPTO, STOCKS},
+    Coin, Order,
 };
-use image::{imageops, RgbaImage};
+
+mod album;
+use album::Album;
 use std::path::Path;
 use windows_sys::Win32::Graphics::GdiPlus::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
-
-struct Album {
-    frames: Vec<RgbaImage>,
-}
-impl Album {
-    fn shot(&mut self, a: &mut App, title: &str) {
-        let icons = a.feed.icons.clone();
-        let mut px = view::draw(a);
-        a.feed.icons = icons;
-        for c in px.chunks_exact_mut(4) {
-            c.swap(0, 2)
-        }
-        let frame = RgbaImage::from_raw(360, 720, px).unwrap();
-        frame
-            .save(format!(
-                "build/screens/{:02}-{title}.png",
-                self.frames.len() + 1
-            ))
-            .unwrap();
-        self.frames.push(frame);
-    }
-    fn finish(self) {
-        let mut sheet = RgbaImage::from_pixel(
-            4 * 372 + 12,
-            732 * (self.frames.len() as u32).div_ceil(4) + 12,
-            image::Rgba([38, 40, 44, 255]),
-        );
-        for (i, frame) in self.frames.iter().enumerate() {
-            let i = i as i64;
-            imageops::replace(&mut sheet, frame, 12 + i % 4 * 372, 12 + i / 4 * 732);
-        }
-        sheet.save("build/screens.png").unwrap();
-        println!("Rendered {} screens", self.frames.len());
-    }
-}
 
 pub fn render() {
     let input = GdiplusStartupInput {
@@ -55,7 +23,7 @@ pub fn render() {
         Ok
     );
     std::fs::create_dir_all(Path::new("build/screens")).unwrap();
-    let mut album = Album { frames: Vec::new() };
+    let mut album = Album::default();
     let mut a = App::default();
     a.visible(true);
     album.shot(&mut a, "loading");

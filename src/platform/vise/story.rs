@@ -1,6 +1,6 @@
 //! Workers prepare immutable snapshots. Only the VISE script tick can publish one
 //! and move BuckMe funds. The worker never exposes an unacknowledged balance.
-use crate::{model::Ledger, snapshot};
+use crate::{domain::Ledger, storage::snapshot};
 use std::path::Path;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;

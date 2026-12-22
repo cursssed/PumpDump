@@ -239,7 +239,7 @@ The app uses HTTPS GET with user agent `PumpDump/1.0`. The URLs below include th
 | Token icon | `https://cdn.dexscreener.com/tokens/solana/{mint}.png?format=png` |
 | Optional icon redirect | `https://cdn.dexscreener.com/cms/images/{image-id}?width=64&height=64&quality=90&format=png` |
 
-The exact stock mint addresses and image paths are in [STOCKS](src/market.rs). Only memecoin icon requests follow a redirect, at most once and only under `https://cdn.dexscreener.com/cms/images/`. The last row shows an example. The CDN supplies the image path and query parameters, which can vary.
+The exact stock mint addresses and image paths are in [STOCKS](src/providers/catalog.rs). Only memecoin icon requests follow a redirect, at most once and only under `https://cdn.dexscreener.com/cms/images/`. The last row shows an example. The CDN supplies the image path and query parameters, which can vary.
 
 </details>
 

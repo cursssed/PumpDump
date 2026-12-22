@@ -89,7 +89,7 @@ pub(super) fn merge(pad: [bool; 9], buttons: u16) -> [bool; 9] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::phone::{Input, KEYS};
+    use crate::platform::vise::{Input, KEYS};
 
     #[test]
     fn button_mapping_and_mirrored_edges() {

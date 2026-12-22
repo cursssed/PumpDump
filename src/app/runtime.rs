@@ -1,4 +1,4 @@
-use crate::{feed, model::App, view};
+use crate::{app::App, network, ui};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{
     mpsc::{self, Sender},
@@ -22,7 +22,7 @@ pub enum Output {
 pub type Slot = Arc<Mutex<Option<Output>>>;
 pub struct Runtime {
     pub editing: Arc<AtomicBool>,
-    pub bridge: crate::story::Bridge,
+    pub bridge: crate::platform::vise::story::Bridge,
     pub tx: Sender<Command>,
     pub slot: Slot,
     thread: Option<JoinHandle<()>>,
@@ -32,7 +32,7 @@ impl Runtime {
         let (tx, rx) = mpsc::channel();
         let slot: Slot = Arc::default();
         let out = slot.clone();
-        let bridge = crate::story::Bridge::default();
+        let bridge = crate::platform::vise::story::Bridge::default();
         let worker_bridge = bridge.clone();
         let editing = Arc::new(AtomicBool::new(false));
         let edit_flag = editing.clone();
@@ -58,7 +58,7 @@ impl Runtime {
                 let app = Arc::new(Mutex::new(a));
                 let net = app.clone();
                 let (signal, visibility) = tokio::sync::watch::channel(0);
-                let worker = thread::spawn(move || feed::worker(net, visibility));
+                let worker = thread::spawn(move || network::worker(net, visibility));
                 let mut active = false;
                 let mut previous = Vec::new();
                 let mut last_paint = 0;
@@ -150,7 +150,7 @@ impl Runtime {
                     last_paint = time;
                     a.feed.dirty = false;
                     a.finish();
-                    let mut frame = view::draw(&mut a);
+                    let mut frame = ui::draw(&mut a);
                     drop(a);
                     for px in frame.chunks_exact_mut(4) {
                         px.swap(0, 2);
