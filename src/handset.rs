@@ -90,6 +90,10 @@ impl<'a> Natives<'a> {
     }
 
     fn call(&self, native: u64, args: &[u64]) -> Option<NativeCall> {
+        self.invoke(native, args).ok()
+    }
+
+    fn invoke(&self, native: u64, args: &[u64]) -> Result<NativeCall, u32> {
         let mut call = NativeCall {
             size: size_of::<NativeCall>() as u32,
             arg_count: args.len() as u32,
@@ -98,9 +102,23 @@ impl<'a> Natives<'a> {
             args: [0; 32],
             returns: [0; 4],
         };
-        call.args.get_mut(..args.len())?.copy_from_slice(args);
-        let status = unsafe { (self.0.invoke_native?)(self.0.ctx, native, &mut call) };
-        (status == 0).then_some(call)
+        call.args
+            .get_mut(..args.len())
+            .ok_or(1u32)?
+            .copy_from_slice(args);
+        let status = unsafe { (self.0.invoke_native.ok_or(7u32)?)(self.0.ctx, native, &mut call) };
+        if status == 0 {
+            Ok(call)
+        } else {
+            Err(status)
+        }
+    }
+
+    pub(crate) fn bank_value(&self, native: u64, args: &[u64]) -> Result<i64, u32> {
+        let call = self.invoke(native, args)?;
+        (call.return_count >= 1)
+            .then_some(call.returns[0] as i64)
+            .ok_or(8)
     }
 
     pub(crate) fn value(&self, native: u64, args: &[u64]) -> Option<u64> {

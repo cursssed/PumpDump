@@ -81,7 +81,7 @@ pub trait Backend {
     fn set(&self, generation: u64, data: &[u8]) -> bool;
     fn balance(&self) -> Option<i64>;
     fn room(&self) -> Option<i64>;
-    fn transfer(&self, delta: i64) -> Option<i64>; // credit returns amount, debit returns balance
+    fn transfer(&self, before: i64, delta: i64) -> Option<i64>; // credit returns amount, debit returns balance
 }
 pub fn apply(host: &impl Backend, job: &Job, generation: u64, previous: &[u8]) -> Outcome {
     use Outcome::*;
@@ -104,7 +104,7 @@ pub fn apply(host: &impl Backend, job: &Job, generation: u64, previous: &[u8]) -
     let Some((before, delta)) = job.transfer else {
         return Ok;
     };
-    let result = host.transfer(delta);
+    let result = host.transfer(before, delta);
     let expected = if delta > 0 { delta } else { before + delta };
     if result == Some(expected) {
         return Ok;
@@ -153,7 +153,7 @@ mod tests {
         fn room(&self) -> Option<i64> {
             Some(self.capacity)
         }
-        fn transfer(&self, d: i64) -> Option<i64> {
+        fn transfer(&self, _: i64, d: i64) -> Option<i64> {
             if self.refuse {
                 return None;
             }

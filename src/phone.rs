@@ -1,5 +1,7 @@
 //! VISE native plugin. Only the script callback accesses game resources.
 //! Table prefixes follow vise.h and GameUI API v1 (ABI 1.x).
+mod bank;
+mod controller;
 use crate::{
     handset::Handset,
     icon, now,
@@ -174,6 +176,7 @@ struct Plugin {
     tile: u32,
     logo: u64,
     input: Input,
+    controller: controller::Controller,
     number_keys: [bool; 11],
     running: bool,
     closing: bool,
@@ -190,13 +193,6 @@ struct StoryHost<'a> {
     ui: &'a Ui,
     host: *const c_void,
 }
-impl StoryHost<'_> {
-    fn native(&self, hash: u64, args: &[u64]) -> Option<i64> {
-        let n = unsafe { crate::handset::Natives::from_host(self.host) }?;
-        let v = n.value(hash, args)? as i64;
-        (0..=crate::story::MAX_BANK).contains(&v).then_some(v)
-    }
-}
 impl crate::story::Backend for StoryHost<'_> {
     fn set(&self, g: u64, data: &[u8]) -> bool {
         self.ui.save_set.is_some_and(|set| unsafe {
@@ -210,22 +206,13 @@ impl crate::story::Backend for StoryHost<'_> {
         })
     }
     fn balance(&self) -> Option<i64> {
-        self.native(0x5649534542414E4B, &[0])
+        self.bank()?.balance()
     }
     fn room(&self) -> Option<i64> {
-        self.native(0x56495345424B524D, &[])
+        self.bank()?.room()
     }
-    fn transfer(&self, delta: i64) -> Option<i64> {
-        if delta > 0 {
-            self.native(0x56495345424B4352, &[delta as u64])
-        } else {
-            // The debit native acts on one bank item. Refuse a split balance.
-            let bucket = self.native(0x5649534543415331, &[0x545AA73A, 0])?;
-            if self.balance() != Some(bucket) || bucket < -delta {
-                return None;
-            }
-            self.native(0x5649534543415331, &[0x545AA73A, delta as u64])
-        }
+    fn transfer(&self, before: i64, delta: i64) -> Option<i64> {
+        self.bank()?.transfer(before, delta)
     }
 }
 impl Plugin {
@@ -347,7 +334,7 @@ impl Plugin {
         let foreground = pid == std::process::id();
         let mut pressed = [false; 9];
         if foreground {
-            pressed = Handset::controls(host);
+            pressed = controller::merge(Handset::controls(host), self.controller.read(now()));
             for (i, key) in KEYS.iter().take(7).enumerate() {
                 pressed[i] |= GetAsyncKeyState(*key as i32) < 0;
             }
@@ -482,6 +469,7 @@ unsafe extern "C" fn vise_plugin_init(host: *const Host, info: *mut Info) -> i32
             tile: 0,
             logo: 0,
             input: Input::default(),
+            controller: controller::Controller::default(),
             number_keys: [false; 11],
             running: false,
             closing: false,
