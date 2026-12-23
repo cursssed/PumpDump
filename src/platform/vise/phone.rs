@@ -29,7 +29,10 @@ impl Plugin {
             let _ = self.runtime.tx.send(Command::Story(
                 current.map(|g| (g, bytes[..len as usize].to_vec())),
             ));
-            *self.runtime.slot.lock().unwrap() = None;
+            let mut slot = self.runtime.slot.lock().unwrap();
+            if matches!(*slot, Some(Output::Frame(_))) {
+                *slot = None;
+            }
         }
         let host = StoryHost {
             ui,
@@ -46,12 +49,21 @@ impl Plugin {
             let _ = self.runtime.tx.send(Command::Bank(host.balance()));
         }
     }
-    unsafe fn close(&mut self, ui: &Ui) {
+    pub(super) unsafe fn close(&mut self, ui: Option<&Ui>) {
         self.running = false;
         self.closing = true;
         let _ = self.runtime.tx.send(Command::Close);
+        self.release_pending = true;
+        if let Some(ui) = ui {
+            self.release_overlay(ui);
+        }
+    }
+
+    unsafe fn release_overlay(&mut self, ui: &Ui) {
         if let Some(claim) = ui.claim {
-            claim(ui.ctx, self.tile, 0, c"Pump & Dump".as_ptr());
+            let status = claim(ui.ctx, self.tile, 0, c"Pump & Dump".as_ptr());
+            diag!("phone.close requested claim={status}");
+            self.release_pending = false;
         }
     }
     pub(super) unsafe fn tick(&mut self, ui: &Ui) {
@@ -83,13 +95,13 @@ impl Plugin {
             }
             return;
         }
-        let mut launch = 0;
-        ui.poll.unwrap()(ui.ctx, self.tile, &mut launch);
-        if !self.running && launch == 0 {
-            self.story(ui, false);
-        }
         if self.closing {
+            if self.release_pending {
+                self.release_overlay(ui);
+            }
+            self.story(ui, false);
             if self.handset.close(host) {
+                diag!("phone.close complete");
                 self.closing = false;
                 for id in &mut self.frames {
                     if *id != 0 && ui.release.unwrap()(ui.ctx, *id) == 0 {
@@ -99,13 +111,16 @@ impl Plugin {
             }
             return;
         }
+        let mut launch = 0;
+        ui.poll.unwrap()(ui.ctx, self.tile, &mut launch);
         if !self.running && launch == 0 {
+            self.story(ui, false);
             return;
         }
         let mut open = 0;
         if ui.open.unwrap()(ui.ctx, &mut open) != 0 || open == 0 {
             if self.running {
-                self.close(ui)
+                self.close(Some(ui))
             }
             return;
         }
@@ -160,13 +175,20 @@ impl Plugin {
             None
         };
         self.number_keys = numbers;
-        if let Some(key) = self.input.sample(now(), foreground, pressed).or(digit) {
+        let time = now();
+        let key = self.input.sample(time, foreground, pressed);
+        if self.input.force_close(time) {
+            diag!("phone.close held_back");
+            self.close(Some(ui));
+            return;
+        }
+        if let Some(key) = key.or(digit.filter(|_| !pressed[5])) {
             let _ = self.runtime.tx.send(Command::Key(key));
         }
         let output = self.runtime.slot.lock().unwrap().take();
         match output {
             Some(Output::Exit) => {
-                self.close(ui);
+                self.close(Some(ui));
                 return;
             }
             Some(Output::Frame(bytes)) => {
@@ -191,7 +213,7 @@ impl Plugin {
                 .handset
                 .draw(host, key, NAMES[self.current].to_str().unwrap())
         {
-            self.close(ui);
+            self.close(Some(ui));
         }
     }
 }

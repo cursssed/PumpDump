@@ -164,3 +164,35 @@ fn failed_sprite_still_restores_script_render_target() {
     assert_eq!(game.borrow().draw_target, 0);
     assert_eq!(game.borrow().pending_screen, None);
 }
+
+#[test]
+fn stalled_restore_unlocks_controls_without_freeing_live_textures() {
+    let game = RefCell::new(Game {
+        screen: 5,
+        ..Game::default()
+    });
+    let host = host(&game);
+    let natives = unsafe { Natives::from_host(ptr::from_ref(&host).cast()) }.unwrap();
+    let mut handset = Handset::default();
+    let now = Instant::now();
+    for frame in 0..4 {
+        game.borrow_mut().frame = frame;
+        assert!(handset.draw_at(&natives, 7, "screen", now));
+    }
+    game.borrow_mut().screen = 6;
+    assert!(!handset.close_at(&natives, now));
+    game.borrow_mut().calls.clear();
+    for ms in [300, 2000, 2100, 3000] {
+        assert!(!handset.close_at(&natives, now + Duration::from_millis(ms)));
+    }
+    assert!(game
+        .borrow()
+        .calls
+        .iter()
+        .all(|(hash, _)| !matches!(*hash, DISABLE_CONTROL | DEALLOCATE_TARGET)));
+    game.borrow_mut().screen = 5;
+    let recovery = now + Duration::from_secs(4);
+    assert!(!handset.close_at(&natives, recovery));
+    assert!(handset.close_at(&natives, recovery + SETTLE));
+    assert!(handset.draw_at(&natives, 7, "screen", recovery + SETTLE));
+}

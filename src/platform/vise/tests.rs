@@ -49,3 +49,22 @@ fn layout() {
     assert_eq!(size_of::<Host>(), 40);
     assert_eq!(icon::rgba().len(), 64 * 64 * 4);
 }
+
+#[test]
+fn back_wins_over_all_actions_and_hold_resets_on_focus_loss() {
+    let mut input = Input::default();
+    let mut keys = [true; 9];
+    input.sample(0, true, [false; 9]);
+    assert_eq!(input.sample(200, true, keys), Some(VK_R));
+    assert_eq!(input.sample(1199, true, keys), None);
+    assert!(!input.force_close(1199));
+    assert!(input.force_close(1200));
+    keys[5] = false;
+    assert_eq!(input.sample(1250, true, keys), None);
+    assert!(!input.force_close(1250));
+    keys[5] = true;
+    input.sample(1500, true, keys);
+    input.sample(1600, false, keys);
+    input.sample(1700, true, keys);
+    assert!(!input.force_close(3000));
+}
