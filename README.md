@@ -49,19 +49,22 @@ No Solana wallet. No API keys.
 ## First trade and controls
 
 **1 · Fund your wallet**<br>
-From **Coins**, press **←** to open **Wallet**. Choose **BuckMe → SOL**, then select 10%, 25%, 50% or 100% of your balance. For an exact amount, press **Space** or **Y / Triangle**. Apply the amount, then confirm **Get** to transfer.
+From **Coins**, press **←** to open **Wallet**. With **BuckMe → SOL** selected, press **↓** and use **Shift / A / Cross** to cycle through percentages. Press **↓** again to highlight **Buy SOL**. For an exact amount, press **Space / Y / Triangle**, enter the amount and apply it. Confirm **Buy SOL** to pay from BuckMe.
 
 **2 · Open a position**<br>
 Press **→** to return to **Coins**. Open an asset, choose **Buy** with **← →**, set the amount with **↑ ↓** and confirm. The order uses a fresh quote after a short delay. Prices can move before it fills.
 
+Select the square **SOL / %** button to the left of **Buy**, or press **Space / Y / Triangle** to switch both buttons. A percentage uses available SOL for buys and held tokens for sells. A SOL sale targets the amount you receive after fees and price impact. If the latest quote cannot cover it, the sale is cancelled.
+
 **3 · Take profit or cut a loss**<br>
-Open a holding in **Portfolio**, choose **Sell** and select a percentage. Review realized P&L in **Profile**. To cash out, reverse the direction in **Wallet** and confirm the transfer to BuckMe.
+Open a holding in **Portfolio**, choose **Sell** and select a size. Review realized P&L in **Profile**. To cash out, reverse the direction in **Wallet** and confirm the transfer to BuckMe.
 
 | Action | Keyboard | Xbox / PlayStation |
 | --- | :---: | :---: |
 | Navigate | Arrow keys | D-pad |
 | Confirm | Shift or Enter | A / Cross |
 | Back | R | B / Circle |
+| Exit from any screen | Hold R for 1 second | Hold B / Circle for 1 second |
 | Next market | Tab | RB / R1 |
 | Previous market | — | LB / L1 |
 | Change memecoin ranking or edit a Wallet amount | Space | Y / Triangle |
@@ -70,9 +73,9 @@ Open a holding in **Portfolio**, choose **Sell** and select a percentage. Review
 <summary><b>Exact amounts, quick orders and pending trades</b></summary>
 
 - **Wallet** · Type a whole dollar amount or move between digits with ← → and adjust them with ↑ ↓. Back cancels editing. Press Space or Y / Triangle again outside the editor to return to percentages.
-- **Profile** · Select the top switch to move between **Trade history** and **Quick orders**. Buy presets range from 0.01 to 10 SOL. Sell presets range from 10% to 100%.
+- **Profile** · Select the top switch to move between **Trade history** and **Quick orders**. Set separate Buy and Sell sizes from 0.01 to 1,000,000 SOL or 10% to 100%. Switch modes with Space or Y / Triangle.
 - **Orders** · Each fill includes a 0.3% fee. Low liquidity can worsen your price. Leaving a chart keeps an order active. Closing the app cancels unfilled orders.
-- **SOL** · Buying SOL on a chart opens a trading position. Use **Wallet** to fund other trades.
+- **SOL** · Use **Wallet** to exchange BuckMe and SOL. Existing SOL positions can still be sold from **Portfolio**.
 
 </details>
 
@@ -150,8 +153,8 @@ The app requests market data only while open. Providers can see your IP address,
 | | `https://api.dexscreener.com/latest/dex/search?q=pumpswap` |
 | List fallbacks | `https://api.geckoterminal.com/api/v2/networks/solana/dexes/pump-fun/pools?include=base_token` |
 | | `https://api.geckoterminal.com/api/v2/networks/solana/dexes/pumpswap/pools?include=base_token` |
-| Crypto list | `https://api.kraken.com/0/public/Ticker?pair=XBTUSD,ETHUSD,SOLUSD,XRPUSD,ADAUSD,AVAXUSD,LINKUSD,DOTUSD,LTCUSD` |
-| Crypto quote | `https://api.kraken.com/0/public/Ticker?pair={pair}` (one pair from the list above) |
+| Crypto list | `https://api.kraken.com/0/public/Ticker?pair=XBTUSD,ETHUSD,XRPUSD,ADAUSD,AVAXUSD,LINKUSD,DOTUSD,LTCUSD` |
+| Crypto quote | `https://api.kraken.com/0/public/Ticker?pair={pair}` (one pair from the list above or SOLUSD for existing positions) |
 | Stocks list | `https://api.dexscreener.com/tokens/v1/solana/{comma-separated-mints}` |
 | Stock logo | `https://cdn.prod.website-files.com/655f3efc4be468487052e35a/{image-id}_{ticker}.png` |
 | Token quote | `https://api.dexscreener.com/tokens/v1/solana/{mint}` |
