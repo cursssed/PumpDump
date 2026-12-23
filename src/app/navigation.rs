@@ -113,6 +113,10 @@ impl App {
             }
             return;
         }
+        if self.profile_row < 2 {
+            self.until = 0;
+            self.receipt = None;
+        }
         if self.profile_row == 0 {
             self.deposit = !self.deposit;
         } else if self.profile_row == 1 {

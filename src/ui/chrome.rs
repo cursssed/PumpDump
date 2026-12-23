@@ -127,7 +127,7 @@ impl View {
     pub(in crate::ui) fn status(&self, app: &App, time: u64) {
         let feed = &app.feed;
         let info = if app.editor.is_some() {
-            "Select   Apply     ·     Back   Cancel"
+            "Apply amount to review transfer"
         } else if app.locked && time < app.until {
             &app.notice
         } else if app.locked {
@@ -153,10 +153,13 @@ impl View {
                 "↑ ↓   Trade history"
             }
         } else if !app.detail && app.tab == 3 {
-            if app.exact.is_some() {
-                "Space / Y   Percent   ·   Select   Confirm"
-            } else {
-                "Space / Y   Exact $   ·   Select   Confirm"
+            match app.profile_row {
+                0 => "↓  Choose amount    ·    Space / Y  Exact $",
+                1 if app.exact.is_some() => "↓  Review transfer    ·    Space / Y  Use %",
+                1 => "↓  Review transfer    ·    Space / Y  Exact $",
+                _ if app.exchange_quote().is_none() => "↑  Change amount",
+                _ if app.deposit => "Confirm to pay from BuckMe",
+                _ => "Confirm to send funds to BuckMe",
             }
         } else if app.detail {
             "↑ ↓  Size      ← →  Side      Select  Trade"
@@ -175,12 +178,27 @@ impl View {
         self.label(
             info,
             7.,
-            598.,
+            593.,
             346.,
-            15.,
+            META_SIZE,
             if alert { RED } else { MUTED },
             false,
             1,
         );
+        let hint = if app.editor.is_some() {
+            "Shift / A  Apply    ·    R / B  Cancel"
+        } else if app.detail {
+            "Shift / A Select   ·   R / B Back (hold to exit)"
+        } else if app.tab == 3 {
+            match app.profile_row {
+                0 => "Shift / A  Switch direction    ·    R / B  Close",
+                1 if app.exact.is_some() => "Shift / A  Edit amount    ·    R / B  Close",
+                1 => "Shift / A  Change %    ·    R / B  Close",
+                _ => "Shift / A  Confirm    ·    R / B  Close",
+            }
+        } else {
+            "← → Tabs   ·   Shift / A Select   ·   R / B Close"
+        };
+        self.label(hint, 7., 615., 346., META_SIZE, MUTED, false, 1);
     }
 }

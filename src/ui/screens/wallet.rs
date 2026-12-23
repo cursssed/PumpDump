@@ -213,12 +213,19 @@ impl View {
         let (pay, receive): (String, String) = match quote {
             Some((usd, sol)) if app.deposit => (
                 format!("Pay ${usd} from BuckMe"),
-                format!("Get {sol:.5} SOL"),
+                format!("Buy SOL  ·  +{sol:.5}"),
             ),
-            Some((usd, sol)) => (format!("Pay {sol:.5} SOL"), format!("Get ${usd} in BuckMe")),
+            Some((usd, sol)) => (
+                format!("Pay {sol:.5} SOL"),
+                format!("Withdraw  ·  ${usd} to BuckMe"),
+            ),
             None => (
                 "".into(),
-                if app.bank.is_none() {
+                if app.locked {
+                    "Story account unavailable"
+                } else if app.feed.order.is_some() || app.feed.result.is_some() {
+                    "Order pending"
+                } else if app.bank.is_none() {
                     "BuckMe unavailable"
                 } else if !fresh {
                     "Waiting for rate"
@@ -229,7 +236,8 @@ impl View {
             ),
         };
         self.label(pay, 15., 465., 330., 15., MUTED, true, 1);
-        if app.profile_row == 2 {
+        let selected = app.profile_row == 2;
+        if selected {
             self.ring(12., 502., 336., 65., 21., BLACK, MINT);
         }
         self.fill(
@@ -238,7 +246,13 @@ impl View {
             324.,
             53.,
             16.,
-            if quote.is_some() { MINT } else { PANEL },
+            if quote.is_none() {
+                PANEL
+            } else if selected {
+                MINT
+            } else {
+                0x143126
+            },
         );
         self.label(
             receive,
@@ -246,7 +260,13 @@ impl View {
             518.,
             324.,
             19.,
-            if quote.is_some() { BLACK } else { MUTED },
+            if quote.is_none() {
+                MUTED
+            } else if selected {
+                BLACK
+            } else {
+                MINT
+            },
             true,
             1,
         );

@@ -196,3 +196,37 @@ fn navigation_exchange_dump_and_hide() {
     app.key(VK_RETURN);
     assert!(app.feed.order.is_none());
 }
+
+#[test]
+fn wallet_review_and_cancel_never_debit_until_confirmed() {
+    let dir = Fixture::new();
+    let mut a = App::default();
+    let bridge = bind_new(&mut a, &dir);
+    a.visible(true);
+    a.bank = Some(500);
+    a.feed.rate = 100.;
+    a.feed.rate_at = now();
+    a.key(VK_LEFT);
+    a.key(VK_DOWN);
+    a.key(VK_RETURN);
+    assert_eq!(a.exchange_quote(), Some((250, 2.5)));
+    a.key(VK_DOWN);
+    assert_eq!(a.profile_row, 2);
+    a.key(VK_SPACE);
+    a.key(VK_UP);
+    a.key(VK_R);
+    assert!(a.editor.is_none() && a.exact.is_none() && a.feed.active);
+    a.key(VK_SPACE);
+    for digit in b"125" {
+        a.key(u16::from(*digit));
+    }
+    a.key(VK_RETURN);
+    assert_eq!(a.profile_row, 2);
+    assert_eq!(a.bank, Some(500));
+    assert_eq!(a.wallet.sol, 0.);
+    tick(&bridge, || a.key(VK_RETURN));
+    assert_eq!(a.bank, Some(375));
+    assert_eq!(a.wallet.sol, 1.25);
+    a.key(VK_R);
+    assert!(!a.feed.active);
+}
