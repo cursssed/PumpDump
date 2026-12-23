@@ -39,7 +39,7 @@ No Solana wallet. No API keys.
 
 ## Installation
 
-**Windows x64** · **Story Mode** · [VODKA](https://github.com/skuza-oss/vodka) · Game profile `1.0.2.1` · [VISE 0.9.5](https://github.com/letilav0/VISE/releases/tag/v0.9.5) with GameUI
+**Windows x64** · **Story Mode** · [VODKA](https://github.com/skuza-oss/vodka)  · [VISE 0.9.5+](https://github.com/letilav0/VISE/releases) with GameUI
 
 1. Close the game and [back up your saves](#story-saves-and-backups).
 2. If you need VISE, extract the Runner Bundle and run `Install-VISE.cmd`. Select **Install / Update VISE** and choose the folder containing the `vodka.exe` you launch. You can choose **None** for the trainer.
