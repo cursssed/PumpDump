@@ -199,41 +199,55 @@ impl View {
             self.label("No liquidity", 14., 535., 332., 15., RED, true, 1);
             return;
         }
+        let toggle = app.mode_focus;
+        if toggle {
+            self.ring(9., 491., 83., 83., 20., BLACK, MINT);
+        }
+        self.fill(15., 497., 71., 71., 15., if toggle { MINT } else { PANEL });
+        let ink = if toggle { BLACK } else { MINT };
+        self.label(
+            if app.percent() { "%" } else { "SOL" },
+            15.,
+            500.,
+            71.,
+            20.,
+            ink,
+            true,
+            1,
+        );
+        self.label("⇄", 15., 527., 71., 22., ink, true, 1);
         for (i, (side, accent)) in [("Buy", MINT), ("Sell", RED)].into_iter().enumerate() {
-            let x = 13. + i as f32 * 169.;
-            let selected = app.buy == (i == 0);
+            let x = 98. + i as f32 * 129.;
+            let selected = !toggle && app.buy == (i == 0);
             if selected {
-                self.ring(x, 491., 165., 83., 20., BLACK, accent);
+                self.ring(x - 6., 491., 129., 83., 20., BLACK, accent);
             }
             self.fill(
-                x + 6.,
+                x,
                 497.,
-                153.,
+                117.,
                 71.,
                 15.,
                 if selected { accent } else { PANEL },
             );
             self.label(
                 side,
-                x + 6.,
+                x,
                 500.,
-                153.,
+                117.,
                 21.,
                 if selected { BLACK } else { WHITE },
                 true,
                 1,
             );
-            let amount = if i == 0 {
-                format!("{:.2} SOL", app.amount())
-            } else {
-                format!("{}%", App::PERCENTS[app.ask])
-            };
+            let amount = app.size_label(i == 0);
+            let font = if amount.len() > 9 { 14. } else { 16. };
             self.label(
                 amount,
-                x + 6.,
+                x,
                 534.,
-                153.,
-                16.,
+                117.,
+                font,
                 if selected { BLACK } else { MUTED },
                 true,
                 1,

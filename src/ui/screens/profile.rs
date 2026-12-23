@@ -134,13 +134,13 @@ impl View {
         self.setting(
             379.,
             "Buy amount",
-            format!("{:.2} SOL", app.amount()),
+            app.size_label(true),
             app.profile_row == 1,
         );
         self.setting(
             452.,
-            "Sell portion",
-            format!("{}%", App::PERCENTS[app.ask]),
+            "Sell amount",
+            app.size_label(false),
             app.profile_row == 2,
         );
         self.label(
@@ -154,7 +154,7 @@ impl View {
             1,
         );
         self.label(
-            "Change size on the chart with ↑ ↓",
+            "Space / Y   Switch SOL and %",
             12.,
             574.,
             336.,

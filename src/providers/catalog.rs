@@ -1,6 +1,6 @@
 use super::*;
 
-// Solana addresses from the issuer's public catalog at https://xstocks.com/.
+// Solana xStocks. Verify new mints against the issuer authorities and DEX liquidity.
 // Never match a stock by ticker alone.
 pub(crate) const STOCKS: &[(&str, &str, &str, &str)] = &[
     (
@@ -63,11 +63,100 @@ pub(crate) const STOCKS: &[(&str, &str, &str, &str)] = &[
         "McDonald's",
         "/655f3efc4be468487052e35a/6ab558cbdf8f9a227ece17fe_MCDx.png",
     ),
+    (
+        "XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN",
+        "GOOGLx",
+        "Alphabet",
+        "/655f3efc4be468487052e35a/6ab558966499374b02ce123e_GOOGLx.png",
+    ),
+    (
+        "XsgSaSvNSqLTtFuyWPBhK9196Xb9Bbdyjj4fH3cPJGo",
+        "AVGOx",
+        "Broadcom",
+        "/655f3efc4be468487052e35a/6ab558a661dc537a4028709c_AVGOx.png",
+    ),
+    (
+        "XsXcJ6GZ9kVnjqGsjBnktRcuwMBmvKWh8S93RefZ1rF",
+        "AMDx",
+        "AMD",
+        "/655f3efc4be468487052e35a/6ab5588fb3bf33c485b1c92a_AMDx.png",
+    ),
+    (
+        "XsoBhf2ufR8fTyNSjqfU71DYGaE6Z3SUGAidpzriAA4",
+        "PLTRx",
+        "Palantir",
+        "/655f3efc4be468487052e35a/6ab558d84bd4bff600d8ea92_PLTRx.png",
+    ),
+    (
+        "XsjFwUPiLofddX5cWFHW35GCbXcSu1BCUGfxoQAQjeL",
+        "ORCLx",
+        "Oracle",
+        "/655f3efc4be468487052e35a/6ab558d7cc18aae95568d4d5_ORCLx.png",
+    ),
+    (
+        "XspwhyYPdWVM8XBHZnpS9hgyag9MKjLRyE3tVfmCbSr",
+        "IBMx",
+        "IBM",
+        "/655f3efc4be468487052e35a/6ab558c3d801958e4c7b80aa_IBMx.png",
+    ),
+    (
+        "XsP7xzNPvEHS1m6qfanPUGjNmdnmsLKEoNAnHjdxxyZ",
+        "MSTRx",
+        "MicroStrategy",
+        "/655f3efc4be468487052e35a/6ab558cf24c352a05e78a8eb_MSTRx.png",
+    ),
+    (
+        "XsueG8BtpquVJX9LVLLEGuViXUungE6WmK5YZ3p3bd1",
+        "CRCLx",
+        "Circle",
+        "/655f3efc4be468487052e35a/6ab558aa9c505804887ec2a9_CRCLx.png",
+    ),
+    (
+        "Xsf9mBktVB9BSU5kf4nHxPq5hCBJ2j2ui3ecFGxPRGc",
+        "GMEx",
+        "GameStop",
+        "/655f3efc4be468487052e35a/6ab558b961dc537a4028764f_GMEx.png",
+    ),
+    (
+        "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ",
+        "KOx",
+        "Coca-Cola",
+        "/655f3efc4be468487052e35a/6ab558ac93cedf3d16c0f666_KOx.png",
+    ),
+    (
+        "Xs151QeqTCiuKtinzfRATnUESM2xTU6V9Wy8Vy538ci",
+        "WMTx",
+        "Walmart",
+        "/655f3efc4be468487052e35a/6ab5590a7894199fc789aef8_WMTx.png",
+    ),
+    (
+        "XsMAqkcKsUewDrzVkait4e5u4y8REgtyS7jWgCpLV2C",
+        "JPMx",
+        "JPMorgan Chase",
+        "/655f3efc4be468487052e35a/6ab558c41abfe5f1248fc849_JPMx.png",
+    ),
+    (
+        "XsqgsbXwWogGJsNcVZ3TyVouy2MbTkfCFhCGGGcQZ2p",
+        "Vx",
+        "Visa",
+        "/655f3efc4be468487052e35a/6ab55908bcc2bbda222307c6_Vx.png",
+    ),
+    (
+        "Xsnuv4omNoHozR6EEW5mXkw8Nrny5rB3jVfLqi6gKMH",
+        "LLYx",
+        "Eli Lilly",
+        "/655f3efc4be468487052e35a/6ab558b5b4fd3906838e4fd0_LLYx.png",
+    ),
+    (
+        "XsaHND8sHyfMfsWPj6kSdd5VwvCayZvjYgKmmcNL5qh",
+        "XOMx",
+        "Exxon Mobil",
+        "/655f3efc4be468487052e35a/6ab558b796baf06091e2aec8_XOMx.png",
+    ),
 ];
 pub const CRYPTO: &[(&str, &str, &str, &str)] = &[
     ("XBTUSD", "XXBTZUSD", "BTC", "Bitcoin"),
     ("ETHUSD", "XETHZUSD", "ETH", "Ethereum"),
-    ("SOLUSD", "SOLUSD", "SOL", "Solana"),
     ("XRPUSD", "XXRPZUSD", "XRP", "XRP"),
     ("ADAUSD", "ADAUSD", "ADA", "Cardano"),
     ("AVAXUSD", "AVAXUSD", "AVAX", "Avalanche"),
@@ -75,6 +164,15 @@ pub const CRYPTO: &[(&str, &str, &str, &str)] = &[
     ("DOTUSD", "DOTUSD", "DOT", "Polkadot"),
     ("LTCUSD", "XLTCZUSD", "LTC", "Litecoin"),
 ];
+// Wallet history and positions opened before 0.7.1 still need SOL quotes.
+pub(super) fn spot_pairs(
+) -> impl Iterator<Item = (&'static str, &'static str, &'static str, &'static str)> {
+    CRYPTO
+        .iter()
+        .copied()
+        .chain([("SOLUSD", "SOLUSD", "SOL", "Solana")])
+}
+
 pub fn stock(id: &str) -> bool {
     STOCKS.iter().any(|a| a.0 == id)
 }
@@ -82,9 +180,8 @@ pub fn spot(id: &str) -> bool {
     id.starts_with("kraken:")
 }
 pub(super) fn crypto_rows(doc: &Value) -> Vec<Coin> {
-    CRYPTO
-        .iter()
-        .filter_map(|&(pair, key, symbol, name)| {
+    spot_pairs()
+        .filter_map(|(pair, key, symbol, name)| {
             let item = &doc["result"][key];
             let price = number(&item["c"][0]);
             let open = number(&item["o"]);
@@ -130,8 +227,11 @@ impl Market {
     pub async fn section(&self, section: usize) -> Vec<Coin> {
         match section {
             1 => {
-                self.crypto(&CRYPTO.iter().map(|a| a.0).collect::<Vec<_>>().join(","))
-                    .await
+                let mut rows = self
+                    .crypto(&CRYPTO.iter().map(|a| a.0).collect::<Vec<_>>().join(","))
+                    .await;
+                rows.retain(|c| c.mint != "kraken:SOLUSD");
+                rows
             }
             2 => {
                 let ids = STOCKS.iter().map(|a| a.0).collect::<Vec<_>>().join(",");

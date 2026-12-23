@@ -62,7 +62,7 @@ pub fn render() {
             }
             let price = [
                 [0.000134, 0.000102, 0.00009, 0.000077, 0.000065],
-                [45541., 1504., 100., 1.4, 0.28],
+                [45541., 1504., 1.4, 0.28, 12.],
                 [337., 140., 460., 266., 335.],
             ][section][i];
             let c = Coin {
@@ -141,6 +141,11 @@ pub fn render() {
         a.feed.historical.insert(c.mint.clone());
     }
     album.shot(&mut a, "buy");
+    a.mode_focus = true;
+    a.percent_mode = Some(true);
+    album.shot(&mut a, "order-mode");
+    a.mode_focus = false;
+    a.percent_mode = None;
     a.feed.order = Some(Order::default());
     album.shot(&mut a, "order-pending");
     a.feed.order = None;

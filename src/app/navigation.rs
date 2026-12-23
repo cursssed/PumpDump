@@ -6,17 +6,26 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 
 impl App {
     fn set_preset(&mut self, delta: isize) {
-        if self.buy {
-            self.bid = cycle(self.bid, delta, Self::SIZES.len());
-        } else {
-            self.ask = cycle(self.ask, delta, Self::PERCENTS.len());
-        }
+        let (index, count) = match (self.percent(), self.buy) {
+            (false, true) => (&mut self.bid, Self::SIZES.len()),
+            (false, false) => (&mut self.sell_sol, Self::SIZES.len()),
+            (true, true) => (&mut self.buy_percent, Self::PERCENTS.len()),
+            (true, false) => (&mut self.ask, Self::PERCENTS.len()),
+        };
+        *index = cycle(*index, delta, count);
         self.persist_presets();
     }
 
     pub fn key(&mut self, key: u16) {
         if self.editor.is_some() {
             self.edit_key(key);
+            return;
+        }
+        if (self.detail && self.mode_focus && key == VK_RETURN)
+            || (key == VK_SPACE && (self.detail || (self.tab == 2 && self.presets)))
+        {
+            self.percent_mode = Some(!self.percent());
+            self.persist_presets();
             return;
         }
         if self.tab == 3 && key == VK_SPACE {
@@ -65,9 +74,18 @@ impl App {
 
         if self.detail {
             if x != 0 {
-                self.buy = !self.buy;
+                let current = if self.mode_focus {
+                    0
+                } else if self.buy {
+                    1
+                } else {
+                    2
+                };
+                let next = cycle(current, x, 3);
+                self.mode_focus = next == 0;
+                self.buy = next == 1;
             }
-            if y != 0 {
+            if y != 0 && !self.mode_focus {
                 self.set_preset(y);
             }
             if key == VK_RETURN {
@@ -83,6 +101,7 @@ impl App {
                 self.feed.focus.clone_from(&coin.mint);
                 self.feed.quote_failed = false;
                 self.detail = true;
+                self.mode_focus = false;
                 self.buy = self.tab == 0;
                 self.until = 0;
                 self.feed
@@ -112,6 +131,10 @@ impl App {
                 self.set_preset(1);
             }
             return;
+        }
+        if self.profile_row < 2 {
+            self.until = 0;
+            self.receipt = None;
         }
         if self.profile_row == 0 {
             self.deposit = !self.deposit;

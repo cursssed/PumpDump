@@ -18,6 +18,7 @@ pub struct Order {
     pub symbol: String,
     pub buy: bool,
     pub fraction: f64,
+    pub target_sol: Option<f64>,
     pub reference: f64,
     pub time: u64,
 }

@@ -1,5 +1,13 @@
 # Pump & Dump changelog
 
+## [0.7.1](https://github.com/cursssed/PumpDump/releases/tag/v0.7.1)
+
+- Expanded Stocks from 10 to 25 companies. SOL is now available through Wallet only. Existing SOL positions remain sellable.
+- Switch both Buy and Sell between SOL and percentages. Each side remembers its size in each mode. SOL presets now go up to 1,000,000.
+- Back takes priority over other buttons. Hold Back for one second to exit from any screen.
+- Phone controls unlock after 300 ms even if the game delays restoring the screen.
+- Wallet now shows how to move from choosing an amount to confirming Buy SOL or Withdraw. Navigation hints stay visible during notifications.
+
 ## [0.7.0](https://github.com/cursssed/PumpDump/releases/tag/v0.7.0)
 
 ### Fixed

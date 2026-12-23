@@ -23,6 +23,7 @@ unsafe fn load(path: &str) -> usize {
 static TICK: AtomicUsize = AtomicUsize::new(0);
 static FRAME: AtomicUsize = AtomicUsize::new(0);
 static TARGET: AtomicUsize = AtomicUsize::new(5);
+static CLAIM: AtomicUsize = AtomicUsize::new(0);
 static DRAWS: AtomicUsize = AtomicUsize::new(0);
 static UPLOADS: AtomicUsize = AtomicUsize::new(0);
 static SAVE: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
@@ -87,11 +88,15 @@ unsafe extern "C" fn add(_: usize, _: *const u8, label: *const i8, key: u64, id:
     7
 }
 unsafe extern "C" fn open(_: usize, out: *mut i32) -> i32 {
-    *out = (FRAME.load(SeqCst) < 225) as i32;
+    *out = (!matches!(FRAME.load(SeqCst), 225..280)) as i32;
     0
 }
 unsafe extern "C" fn poll(_: usize, id: u32, out: *mut u32) -> i32 {
-    *out = if FRAME.load(SeqCst) == 2 { id } else { 0 };
+    *out = if matches!(FRAME.load(SeqCst), 2 | 280) {
+        id
+    } else {
+        0
+    };
     0
 }
 unsafe extern "C" fn upload(
@@ -119,7 +124,9 @@ unsafe extern "C" fn upload(
 extern "C" fn release(_: usize, _: u64) -> i32 {
     0
 }
-extern "C" fn claim(_: usize, _: u32, _: i32, _: *const i8) -> i32 {
+extern "C" fn claim(_: usize, tile: u32, active: i32, _: *const i8) -> i32 {
+    assert_eq!(tile, 67);
+    CLAIM.store(active as usize, SeqCst);
     0
 }
 unsafe extern "C" fn invoke(_: usize, h: u64, call: *mut u64) -> i32 {
@@ -208,14 +215,21 @@ fn main() {
         let mut info = [0usize; 7];
         assert_eq!(init(host.as_ptr(), info.as_mut_ptr()), 0);
         let tick: unsafe extern "C" fn(usize, f64) = transmute(TICK.load(SeqCst));
-        for i in 0..275 {
+        for i in 0..390 {
             FRAME.store(i, SeqCst);
+            // Lose GameUI during the second visit with the phone still open.
+            if i == 325 || i == 330 {
+                ui[1] = usize::from(i == 330);
+                set(ui.as_ptr());
+            }
             tick(0, 0.016);
             std::thread::sleep(std::time::Duration::from_millis(16));
-            if i == 215 {
+            if i == 215 || i == 320 {
+                assert_eq!(CLAIM.load(SeqCst), 1);
                 assert_eq!(TARGET.load(SeqCst), 6);
             }
         }
+        assert_eq!(CLAIM.load(SeqCst), 0);
         assert_eq!(TARGET.load(SeqCst), 5);
         assert!(DRAWS.load(SeqCst) > 3);
         assert!(SAVE_READS.load(SeqCst) > 0, "missing story lookup");
@@ -227,7 +241,7 @@ fn main() {
         let text = std::fs::read_to_string(log).unwrap();
         assert!(text.contains("session.start") && text.contains("paint.summary"));
         println!(
-            "PASS {path}: tile, {} uploads, {} draws, stock screen restored, log mode checked",
+            "PASS {path}: tile, {} uploads, {} draws, reopen, GameUI recovery, stock screen restored, log mode checked",
             UPLOADS.load(SeqCst),
             DRAWS.load(SeqCst)
         );

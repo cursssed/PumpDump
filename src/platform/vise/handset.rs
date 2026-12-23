@@ -32,6 +32,7 @@ pub struct Handset {
     opened_at: Option<Instant>,
     closed_at: Option<Instant>,
     pending_draw_restore: Option<u64>,
+    retry_at: Option<Instant>,
 }
 
 fn joaat(name: &str) -> u32 {
@@ -219,15 +220,32 @@ impl Handset {
         if self.opened_at.is_none() {
             return true;
         }
+        let now = Instant::now();
+        self.closed_at.get_or_insert(now);
         let Some(natives) = (unsafe { Natives::from_host(host) }) else {
             return false;
         };
-        self.close_at(&natives, Instant::now())
+        self.close_at(&natives, now)
     }
 
     fn close_at(&mut self, natives: &Natives<'_>, now: Instant) -> bool {
-        let closed_at = *self.closed_at.get_or_insert(now);
-        natives.block_controls();
+        let elapsed = now.duration_since(*self.closed_at.get_or_insert(now));
+        // A missing screen acknowledgement must never lock the stock phone.
+        // Keep textures alive until the game has actually detached the target.
+        if elapsed < BLOCK_AFTER {
+            natives.block_controls();
+        } else if elapsed >= Duration::from_secs(2) {
+            if self.retry_at.is_some_and(|retry| now < retry) {
+                return false;
+            }
+            if self.retry_at.is_none() {
+                diag!(
+                    "phone.close deferred target={:?}",
+                    self.target.as_ref().map(|t| t.id)
+                );
+            }
+            self.retry_at = Some(now + SETTLE);
+        }
         if !self.restore_draw_target(natives) {
             return false;
         }
@@ -237,7 +255,7 @@ impl Handset {
             }
             self.target = None;
         }
-        if now.duration_since(closed_at) < BLOCK_AFTER {
+        if elapsed < BLOCK_AFTER {
             return false;
         }
         *self = Self::default();

@@ -37,12 +37,14 @@ struct Input {
     held: [bool; 9],
     ignore_until: [u64; 9],
     focused: bool,
+    back_since: Option<u64>,
 }
 
 impl Input {
     fn sample(&mut self, time: u64, focused: bool, pressed: [bool; 9]) -> Option<u16> {
         // Swallow the tile activation and keys already held on focus changes.
         if !self.focused || !focused {
+            self.back_since = None;
             self.focused = focused;
             self.held = pressed;
             self.ignore_until = [time + 100; 9];
@@ -54,6 +56,7 @@ impl Input {
             self.ignore_until[7] = time + 75;
         }
         let previous = std::mem::replace(&mut self.held, pressed);
+        let back = pressed[5] && !previous[5] && time >= self.ignore_until[5];
         let mut action = None;
         // A single action per tick, with Back taking priority over Select.
         for i in 0..KEYS.len() {
@@ -63,7 +66,20 @@ impl Input {
                 action = Some(KEYS[i]);
             }
         }
-        action
+        if !pressed[5] {
+            self.back_since = None;
+            return action;
+        }
+        if back {
+            self.back_since = Some(time);
+            return Some(VK_R);
+        }
+        None
+    }
+
+    fn force_close(&self, time: u64) -> bool {
+        self.back_since
+            .is_some_and(|start| time.saturating_sub(start) >= 1000)
     }
 }
 struct Plugin {
@@ -78,6 +94,7 @@ struct Plugin {
     number_keys: [bool; 11],
     running: bool,
     closing: bool,
+    release_pending: bool,
     frames: [u64; 3],
     current: usize,
     retry: u64,
@@ -122,9 +139,8 @@ unsafe extern "C" fn tick(_: Ptr, _: f64) {
                 if let Some(ui) = Ui::get() {
                     p.tick(&ui)
                 } else if p.running {
-                    p.running = false;
-                    p.closing = true;
-                    let _ = p.runtime.tx.send(Command::Close);
+                    diag!("phone.close ui_unavailable");
+                    p.close(None);
                 }
             }
         }
@@ -176,6 +192,7 @@ unsafe extern "C" fn vise_plugin_init(host: *const Host, info: *mut Info) -> i32
             number_keys: [false; 11],
             running: false,
             closing: false,
+            release_pending: false,
             frames: [0; 3],
             current: 0,
             retry: 0,

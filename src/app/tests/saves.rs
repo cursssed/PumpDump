@@ -22,7 +22,10 @@ fn settings_only_migration_and_invalid_story_load() {
     assert!(!app.unsaved);
     let data: Value =
         serde_json::from_slice(&fs::read(dir.file("settings.json")).unwrap()).unwrap();
-    assert_eq!(data, serde_json::json!({"quickBuy": 4, "quickSell": 3}));
+    assert_eq!(
+        data,
+        serde_json::json!({"quickBuy": 4, "quickSell": 3, "buyPercent": 1, "sellSol": 2})
+    );
 
     let mut restored = App::default();
     restored.bind(dir.0.clone(), bridge);
