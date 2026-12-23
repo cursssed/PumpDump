@@ -141,6 +141,11 @@ pub fn render() {
         a.feed.historical.insert(c.mint.clone());
     }
     album.shot(&mut a, "buy");
+    a.mode_focus = true;
+    a.percent_mode = Some(true);
+    album.shot(&mut a, "order-mode");
+    a.mode_focus = false;
+    a.percent_mode = None;
     a.feed.order = Some(Order::default());
     album.shot(&mut a, "order-pending");
     a.feed.order = None;

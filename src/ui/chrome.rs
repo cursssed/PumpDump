@@ -162,7 +162,15 @@ impl View {
                 _ => "Confirm to send funds to BuckMe",
             }
         } else if app.detail {
-            "↑ ↓  Size      ← →  Side      Select  Trade"
+            if app.mode_focus {
+                if app.percent() {
+                    "Select to switch both orders to SOL"
+                } else {
+                    "Select to switch both orders to %"
+                }
+            } else {
+                "↑ ↓  Size    ·    ← →  Side    ·    Space / Y  SOL / %"
+            }
         } else if app.tab == 1 {
             "Open a position to sell"
         } else if feed.listing().list_failed {

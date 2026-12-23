@@ -7,6 +7,10 @@ impl App {
         self.file = dir.join("settings.json");
         if let Some(data) = settings(&self.file).or_else(|| settings(&dir.join("paper.json"))) {
             self.bid = read_preset(&data, "quickBuy", Self::SIZES.len(), self.bid);
+            self.sell_sol = read_preset(&data, "sellSol", Self::SIZES.len(), self.sell_sol);
+            self.buy_percent =
+                read_preset(&data, "buyPercent", Self::PERCENTS.len(), self.buy_percent);
+            self.percent_mode = data.get("percentMode").and_then(|v| v.as_bool());
             self.ask = read_preset(&data, "quickSell", Self::PERCENTS.len(), self.ask);
         }
     }
@@ -72,7 +76,14 @@ impl App {
         let result = if self.file.as_os_str().is_empty() {
             Err(("unavailable", 0))
         } else {
-            save_settings(&self.file, self.bid, self.ask)
+            save_settings(
+                &self.file,
+                self.bid,
+                self.ask,
+                self.sell_sol,
+                self.buy_percent,
+                self.percent_mode,
+            )
         };
         self.unsaved = result.is_err();
         if let Err((stage, error)) = result {

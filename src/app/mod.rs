@@ -39,6 +39,10 @@ pub struct App {
     pub unsaved: bool,
     pub bid: usize,
     pub ask: usize,
+    pub sell_sol: usize,
+    pub buy_percent: usize,
+    pub percent_mode: Option<bool>,
+    pub mode_focus: bool,
     pub notice: String,
     pub until: u64,
 }
@@ -67,6 +71,10 @@ impl Default for App {
             unsaved: false,
             bid: 2,
             ask: 3,
+            sell_sol: 2,
+            buy_percent: 1,
+            percent_mode: None,
+            mode_focus: false,
             notice: String::new(),
             until: 0,
         }
@@ -74,11 +82,34 @@ impl Default for App {
 }
 
 impl App {
-    pub const SIZES: [f64; 9] = [0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0];
+    pub const SIZES: &'static [f64] = &[
+        0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 25., 50., 100., 250., 500., 1000., 2500.,
+        5000., 10000., 25000., 50000., 100000., 250000., 500000., 1000000.,
+    ];
     pub const PERCENTS: [i32; 4] = [10, 25, 50, 100];
 
     pub fn amount(&self) -> f64 {
         Self::SIZES[self.bid]
+    }
+
+    pub fn percent(&self) -> bool {
+        self.percent_mode.unwrap_or(self.tab == 1)
+    }
+
+    pub fn size_label(&self, buy: bool) -> String {
+        if self.percent() {
+            format!(
+                "{}%",
+                Self::PERCENTS[if buy { self.buy_percent } else { self.ask }]
+            )
+        } else {
+            let sol = if buy {
+                self.amount()
+            } else {
+                Self::SIZES[self.sell_sol]
+            };
+            format!("{sol} SOL")
+        }
     }
 
     pub fn fraction(&self) -> f64 {

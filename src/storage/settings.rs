@@ -44,6 +44,9 @@ pub(crate) fn save_settings(
     path: &Path,
     bid: usize,
     ask: usize,
+    sell_sol: usize,
+    buy_percent: usize,
+    percent_mode: Option<bool>,
 ) -> Result<(), (&'static str, i32)> {
     let mut temp = path.as_os_str().to_os_string();
     temp.push(".tmp");
@@ -51,6 +54,11 @@ pub(crate) fn save_settings(
     let mut data = serde_json::json!({});
     data["quickBuy"] = Value::from(bid);
     data["quickSell"] = Value::from(ask);
+    data["sellSol"] = Value::from(sell_sol);
+    data["buyPercent"] = Value::from(buy_percent);
+    if let Some(percent) = percent_mode {
+        data["percentMode"] = Value::from(percent);
+    }
     let bytes = serde_json::to_vec(&data).map_err(|_| ("serialize", 0))?;
     let mut out = File::create(&temp).map_err(|err| failure("open_errno", err))?;
     out.write_all(&bytes)

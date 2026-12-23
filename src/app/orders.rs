@@ -16,12 +16,21 @@ impl App {
             return;
         }
 
+        let fraction = if let Some(target) = order.target_sol {
+            let Some(fraction) = self.wallet.sell_fraction(&coin, self.feed.rate, target) else {
+                self.say("Sell amount exceeds available value");
+                return;
+            };
+            fraction
+        } else {
+            order.fraction
+        };
         let mut candidate = self.wallet.clone();
         if !candidate.trade(
             order.buy,
             &order.mint,
             &order.symbol,
-            order.fraction,
+            fraction,
             coin.price,
             coin.liquidity,
             self.feed.rate,
@@ -71,18 +80,33 @@ impl App {
             self.say("Waiting for fresh price");
             return;
         }
+        let mut target_sol = None;
         let fraction = if self.buy {
-            if self.wallet.sol < self.amount() {
+            if self.wallet.sol <= 0. || (!self.percent() && self.wallet.sol < self.amount()) {
                 self.say("Get SOL in Wallet");
                 return;
             }
-            self.amount() / self.wallet.sol
+            if self.percent() {
+                Self::PERCENTS[self.buy_percent] as f64 / 100.
+            } else {
+                self.amount() / self.wallet.sol
+            }
         } else {
             if !self.wallet.positions.contains_key(&coin.mint) {
                 self.say("No position");
                 return;
             }
-            Self::PERCENTS[self.ask] as f64 / 100.0
+            if self.percent() {
+                Self::PERCENTS[self.ask] as f64 / 100.
+            } else {
+                let target = Self::SIZES[self.sell_sol];
+                let Some(fraction) = self.wallet.sell_fraction(coin, self.feed.rate, target) else {
+                    self.say("Sell amount exceeds available value");
+                    return;
+                };
+                target_sol = Some(target);
+                fraction
+            }
         };
 
         diag!(
@@ -94,6 +118,7 @@ impl App {
             symbol: coin.symbol.clone(),
             buy: self.buy,
             fraction,
+            target_sol,
             reference: coin.price,
             time: now(),
         });

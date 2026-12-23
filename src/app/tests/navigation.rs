@@ -230,3 +230,81 @@ fn wallet_review_and_cancel_never_debit_until_confirmed() {
     a.key(VK_R);
     assert!(!a.feed.active);
 }
+
+#[test]
+fn shared_order_mode_and_large_sizes_survive_reload() {
+    let dir = Fixture::new();
+    let mut a = App::default();
+    let bridge = bind_new(&mut a, &dir);
+    a.visible(true);
+    a.detail = true;
+    a.bid = 8;
+    a.key(VK_DOWN);
+    assert_eq!(a.amount(), 25.);
+    a.key(VK_LEFT);
+    assert!(a.mode_focus);
+    a.key(VK_RETURN);
+    assert!(a.percent() && a.feed.order.is_none());
+    assert_eq!(a.size_label(true), "25%");
+    assert_eq!(a.size_label(false), "100%");
+    a.key(VK_RIGHT);
+    a.key(VK_DOWN);
+    a.key(VK_RIGHT);
+    a.key(VK_UP);
+    assert_eq!(a.size_label(false), "50%");
+    let mut restored = App::default();
+    restored.bind(dir.0.clone(), bridge);
+    assert!(restored.percent());
+    assert_eq!(restored.size_label(true), "50%");
+    restored.detail = true;
+    restored.key(VK_SPACE);
+    assert_eq!(restored.size_label(true), "25 SOL");
+    assert_eq!(restored.size_label(false), "0.1 SOL");
+}
+
+#[test]
+fn exact_sell_requotes_net_sol_and_rejects_unfillable_dump() {
+    let dir = Fixture::new();
+    let mut a = App::default();
+    let bridge = bind_new(&mut a, &dir);
+    a.visible(true);
+    a.wallet.sol = 40000.;
+    a.feed.rate = 100.;
+    a.feed.rate_at = now();
+    let mut coin = Coin {
+        mint: "coin".into(),
+        symbol: "TEST".into(),
+        price: 2.,
+        liquidity: 1e9,
+        ..Default::default()
+    };
+    a.feed.lists[0].rows.push(coin.clone());
+    a.feed.record(coin.clone(), now());
+    a.key(VK_RETURN);
+    a.key(VK_SPACE);
+    a.key(VK_RETURN);
+    let order = a.feed.order.take().unwrap();
+    assert_eq!(order.fraction, 0.25);
+    a.feed.result = Some((order, coin.clone()));
+    tick(&bridge, || a.finish());
+    assert_eq!(a.wallet.sol, 30000.);
+    a.key(VK_SPACE);
+    a.key(VK_RIGHT);
+    a.sell_sol = App::SIZES.iter().position(|v| *v == 5000.).unwrap();
+    a.key(VK_RETURN);
+    let sale = a.feed.order.take().unwrap();
+    coin.price = 3.;
+    a.feed.result = Some((sale, coin.clone()));
+    a.key(VK_SPACE);
+    tick(&bridge, || a.finish());
+    assert!((a.wallet.sol - 35000.).abs() < 1e-8);
+    a.key(VK_SPACE);
+    a.key(VK_RETURN);
+    let sale = a.feed.order.take().unwrap();
+    let units = a.wallet.positions["coin"].units;
+    coin.price = 0.01;
+    a.feed.result = Some((sale, coin));
+    a.finish();
+    assert_eq!(a.wallet.positions["coin"].units, units);
+    assert_eq!(a.wallet.history.len(), 2);
+}

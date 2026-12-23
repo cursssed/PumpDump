@@ -74,12 +74,14 @@ fn read_number(value: &Value) -> Option<f64> {
     (number.is_finite() && number >= 0.0).then_some(number)
 }
 
+const NET_INPUT: f64 = 0.997;
+
 fn pool_output_usd(input_usd: f64, reserve_usd: f64) -> f64 {
     if !positive(input_usd) || !positive(reserve_usd) {
         return 0.0;
     }
 
-    let net_input = input_usd * 0.997;
+    let net_input = input_usd * NET_INPUT;
     // Use the smaller value as the numerator to avoid overflow in the ratio.
     if net_input <= reserve_usd {
         net_input / (1.0 + net_input / reserve_usd)
@@ -89,6 +91,19 @@ fn pool_output_usd(input_usd: f64, reserve_usd: f64) -> f64 {
 }
 
 impl Ledger {
+    // Invert pool_output_usd for an exact net payout. Never silently sell
+    // the whole position if a price drop puts the target out of reach.
+    pub fn sell_fraction(&self, coin: &super::Coin, rate: f64, target: f64) -> Option<f64> {
+        let value = self.positions.get(&coin.mint)?.units * coin.price;
+        let reserve = coin.liquidity / 2.;
+        let output = rate * target;
+        if !positive(value) || !positive(reserve) || !positive(output) || output >= reserve {
+            return None;
+        }
+        let fraction = (output / value) / (NET_INPUT * (1. - output / reserve));
+        valid_fraction(fraction).then_some(fraction)
+    }
+
     // Recorded on the candidate ledger, so a failed save discards the fill too.
     fn record_fill(&mut self, trade: Trade) {
         if self.history.len() == HISTORY_LIMIT {
