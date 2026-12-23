@@ -56,6 +56,10 @@ impl App {
     }
 
     pub(super) fn queue_order(&mut self) {
+        if self.buy && self.feed.focus == "kraken:SOLUSD" {
+            self.say("Buy SOL in Wallet");
+            return;
+        }
         if self.feed.dead.contains(&self.feed.focus) {
             self.say("No liquidity");
             return;

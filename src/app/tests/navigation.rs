@@ -308,3 +308,42 @@ fn exact_sell_requotes_net_sol_and_rejects_unfillable_dump() {
     assert_eq!(a.wallet.positions["coin"].units, units);
     assert_eq!(a.wallet.history.len(), 2);
 }
+
+#[test]
+fn legacy_sol_position_can_only_be_sold() {
+    let dir = Fixture::new();
+    let mut a = App::default();
+    let bridge = bind_new(&mut a, &dir);
+    a.visible(true);
+    a.feed.rate = 100.;
+    a.feed.rate_at = now();
+    a.wallet.sol = 5.;
+    let c = Coin {
+        mint: "kraken:SOLUSD".into(),
+        symbol: "SOL".into(),
+        price: 100.,
+        liquidity: 1e6,
+        ..Default::default()
+    };
+    assert!(a.wallet.trade(
+        true,
+        &c.mint,
+        &c.symbol,
+        0.5,
+        c.price,
+        c.liquidity,
+        a.feed.rate
+    ));
+    a.feed.record(c.clone(), now());
+    a.key(VK_RIGHT);
+    a.key(VK_RETURN);
+    assert!(a.detail && !a.buy);
+    a.key(VK_LEFT);
+    a.key(VK_RETURN);
+    assert!(a.feed.order.is_none());
+    a.key(VK_RIGHT);
+    a.key(VK_RETURN);
+    a.feed.result = Some((a.feed.order.take().unwrap(), c));
+    tick(&bridge, || a.finish());
+    assert!(a.wallet.positions.is_empty());
+}

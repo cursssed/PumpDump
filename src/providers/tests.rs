@@ -141,3 +141,17 @@ fn live_icon() {
         println!("Decoded a live 48x48 premultiplied BGRA token icon.");
     });
 }
+
+#[test]
+fn wallet_pair_is_quote_only_and_stocks_fit_one_batch() {
+    assert!(!CRYPTO.iter().any(|row| row.0 == "SOLUSD"));
+    let doc = serde_json::json!({"result":{"SOLUSD":{"c":["100"],"o":"99","v":["0","10"],"p":["0","100"]}}});
+    assert_eq!(crypto_rows(&doc)[0].mint, "kraken:SOLUSD");
+    let mut ids = std::collections::BTreeSet::new();
+    let mut symbols = std::collections::BTreeSet::new();
+    assert!(STOCKS.len() <= 30);
+    for &(mint, symbol, _, path) in STOCKS {
+        assert!(valid_mint(mint) && ids.insert(mint));
+        assert!(symbols.insert(symbol) && path.ends_with(&format!("_{symbol}.png")));
+    }
+}

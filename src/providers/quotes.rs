@@ -39,7 +39,7 @@ impl Market {
 
     async fn quote_with(&self, mint: &str, fresh: bool) -> Option<Coin> {
         if let Some(pair) = mint.strip_prefix("kraken:") {
-            if !CRYPTO.iter().any(|a| a.0 == pair) {
+            if !catalog::spot_pairs().any(|a| a.0 == pair) {
                 return None;
             }
             return self.crypto(pair).await.into_iter().find(|c| c.mint == mint);

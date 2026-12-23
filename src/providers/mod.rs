@@ -10,7 +10,9 @@ mod tests;
 mod throttle;
 
 use crate::Coin;
-pub(crate) use catalog::{spot, stock, CRYPTO, STOCKS};
+#[cfg(any(test, feature = "gallery"))]
+pub(crate) use catalog::CRYPTO;
+pub(crate) use catalog::{spot, stock, STOCKS};
 use parsing::*;
 use reqwest::{redirect, Client};
 use serde_json::Value;

@@ -26,7 +26,7 @@ impl Market {
             return vec![];
         }
         if let Some(pair) = mint.strip_prefix("kraken:") {
-            let Some(&(_, key, _, _)) = CRYPTO.iter().find(|row| row.0 == pair) else {
+            let Some((_, key, _, _)) = catalog::spot_pairs().find(|row| row.0 == pair) else {
                 return vec![];
             };
             let now = SystemTime::now()
