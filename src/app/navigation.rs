@@ -153,7 +153,9 @@ impl App {
                 self.say(if self.bank.is_none() {
                     "BuckMe unavailable"
                 } else {
-                    if self.exact.is_some() {
+                    let full =
+                        !self.deposit && self.bank >= Some(crate::platform::vise::story::MAX_BANK);
+                    if self.exact.is_some() || full {
                         "Check balance or bank limit"
                     } else {
                         "Minimum transfer $1"

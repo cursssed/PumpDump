@@ -2,7 +2,7 @@ use super::*;
 impl Plugin {
     // Register the name before the first load, even if the phone has never opened.
     unsafe fn story(&mut self, ui: &Ui, open: bool) {
-        use crate::platform::vise::story::{self, Backend};
+        use crate::platform::vise::story;
         let t = now();
         if !open && t < self.next_read {
             return;
@@ -46,7 +46,17 @@ impl Plugin {
         });
         if open && (t >= self.next_bank || !self.running) {
             self.next_bank = t + 1000;
-            let _ = self.runtime.tx.send(Command::Bank(host.balance()));
+            let read = host.bank().map_or(Err(Err(0)), |bank| bank.read());
+            // Log transitions only, without the player's balance.
+            let status = Some(read.map(|total| total > story::MAX_BANK));
+            if self.bank_status != status {
+                self.bank_status = status;
+                match read {
+                    Ok(total) => diag!("bank.read ok over_limit={}", total > story::MAX_BANK),
+                    Err(result) => diag!("bank.read unavailable result={result:?}"),
+                }
+            }
+            let _ = self.runtime.tx.send(Command::Bank(read.ok()));
         }
     }
     pub(super) unsafe fn close(&mut self, ui: Option<&Ui>) {

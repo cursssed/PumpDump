@@ -1,6 +1,9 @@
 //! BuckMe access on the VISE script tick. Never retry a failed transaction as a raw debit.
 use super::StoryHost;
-use super::{handset::Natives, story::MAX_BANK};
+use super::{
+    handset::Natives,
+    story::{settled, MAX_BANK, MAX_TOTAL},
+};
 
 const BALANCE: u64 = 0x5649534542414E4B;
 const ROOM: u64 = 0x56495345424B524D;
@@ -25,15 +28,22 @@ impl<F: Fn(u64, &[u64]) -> Result<i64, u32>> Bank<F> {
             .ok()
             .filter(|v| (0..=MAX_BANK).contains(v))
     }
+    /// The error keeps the raw native result for diagnostics.
+    pub(super) fn read(&self) -> Result<i64, Result<i64, u32>> {
+        match (self.0)(BALANCE, &[0]) {
+            Ok(v) if (0..=MAX_TOTAL).contains(&v) => Ok(v),
+            other => Err(other),
+        }
+    }
     pub(super) fn balance(&self) -> Option<i64> {
-        self.amount(BALANCE, &[0])
+        self.read().ok()
     }
     pub(super) fn room(&self) -> Option<i64> {
         self.amount(ROOM, &[])
     }
     pub(super) fn transfer(&self, before: i64, delta: i64) -> Option<i64> {
-        let after = before.checked_add(delta)?;
-        if delta == 0 || !(0..=MAX_BANK).contains(&after) || self.balance()? != before {
+        settled(before, delta)?;
+        if self.balance()? != before {
             return None;
         }
         if delta > 0 {

@@ -134,3 +134,41 @@ fn split_balance_is_checked_again_before_debit() {
     });
     assert_eq!(bank.transfer(976, -900), None);
 }
+
+#[test]
+fn combined_balance_above_the_limit_is_readable_and_spendable() {
+    // Two full bank stacks. VISE returns their plain sum.
+    for (debit, writes) in [(Ok(25), 0), (Err(NOT_FOUND), 1)] {
+        let state = Cell::new([MAX_BANK, MAX_BANK]);
+        let written = Cell::new(0);
+        let bank = Bank(|hash, args: &[u64]| {
+            let mut values = state.get();
+            match hash {
+                BALANCE => Ok(values[0] + values[1]),
+                DEBIT => debit,
+                CASH => {
+                    let i = PATHS.iter().position(|&id| id == args[0]).unwrap();
+                    values[i] += args[1] as i64;
+                    written.set(written.get() + i32::from(args[1] != 0));
+                    state.set(values);
+                    Ok(values[i])
+                }
+                _ => panic!("unexpected native"),
+            }
+        });
+        let total = 2 * MAX_BANK;
+        assert_eq!(bank.balance(), Some(total));
+        assert_eq!(bank.transfer(total, 25), None);
+        assert_eq!(bank.transfer(total, -25), Some(total - 25));
+        assert_eq!(written.get(), writes);
+    }
+}
+
+#[test]
+fn unreadable_balance_keeps_the_native_result() {
+    for raw in [Ok(-1), Ok(MAX_TOTAL + 1), Err(NOT_FOUND), Err(7)] {
+        let bank = Bank(|_, _: &[u64]| raw);
+        assert_eq!(bank.read(), Err(raw));
+        assert_eq!(bank.balance(), None);
+    }
+}

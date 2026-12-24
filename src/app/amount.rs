@@ -1,5 +1,6 @@
 use super::{cycle, AmountEdit, App};
 use crate::domain::{can_credit, positive};
+use crate::platform::vise::story::MAX_BANK;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_DOWN, VK_LEFT, VK_R, VK_RETURN, VK_RIGHT, VK_UP,
 };
@@ -15,15 +16,14 @@ impl App {
         } else {
             self.wallet.sol * self.feed.rate
         };
-        let dollars = self
-            .exact
-            .map_or_else(|| (source * self.fraction()).floor(), |n| n as f64);
-        if dollars > source
-            || (!self.deposit && dollars > (crate::platform::vise::story::MAX_BANK - bank) as f64)
-        {
+        let dollars = self.exact.map_or_else(
+            || (source * self.fraction()).floor().min(MAX_BANK as f64),
+            |n| n as f64,
+        );
+        if dollars > source || (!self.deposit && dollars > (MAX_BANK - bank) as f64) {
             return None;
         }
-        if !(1.0..=crate::platform::vise::story::MAX_BANK as f64).contains(&dollars) {
+        if !(1.0..=MAX_BANK as f64).contains(&dollars) {
             return None;
         }
         let sol = dollars / self.feed.rate;
