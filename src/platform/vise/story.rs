@@ -5,7 +5,21 @@ use std::path::Path;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
+/// Limit for one transfer and for the balance after a credit.
 pub const MAX_BANK: i64 = 999_999_999;
+/// BuckMe is the sum of several stacks, so its total can exceed MAX_BANK.
+/// Stay within the integers f64 represents exactly.
+pub const MAX_TOTAL: i64 = 1 << 53;
+/// Balance after a transfer. Only a credit has to fit under the bank limit.
+pub fn settled(before: i64, delta: i64) -> Option<i64> {
+    let after = before.checked_add(delta)?;
+    let valid = if delta > 0 {
+        after <= MAX_BANK
+    } else {
+        delta >= -MAX_BANK && after >= 0
+    };
+    (delta != 0 && valid).then_some(after)
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Ok,
@@ -90,8 +104,7 @@ pub fn apply(host: &impl Backend, job: &Job, generation: u64, previous: &[u8]) -
     }
     if let Some((before, delta)) = job.transfer {
         if host.balance() != Some(before)
-            || delta == 0
-            || !matches!(before.checked_add(delta), Some(0..=MAX_BANK))
+            || settled(before, delta).is_none()
             || (delta > 0 && host.room().is_none_or(|room| room < delta))
         {
             return Rejected;
@@ -200,6 +213,20 @@ mod tests {
         };
         assert_eq!(apply(&b, &transfer(100, -20), 7, &[]), Outcome::Rejected);
         assert_eq!(b.cash.get(), 100);
+    }
+    #[test]
+    fn balance_above_the_limit_can_be_spent_but_not_credited() {
+        let total = MAX_BANK + 500;
+        let b = Bank {
+            cash: Cell::new(total),
+            capacity: MAX_BANK,
+            ..Default::default()
+        };
+        for d in [1, -MAX_BANK - 1] {
+            assert_eq!(apply(&b, &transfer(total, d), 7, &[]), Outcome::Rejected);
+        }
+        assert_eq!(apply(&b, &transfer(total, -MAX_BANK), 7, &[]), Outcome::Ok);
+        assert_eq!(b.cash.get(), 500);
     }
     #[test]
     fn refusal_restores_blob_and_ambiguous_credit_is_never_replayed() {

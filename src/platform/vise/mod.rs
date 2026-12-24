@@ -102,6 +102,7 @@ struct Plugin {
     generation: Option<u64>,
     next_read: u64,
     next_bank: u64,
+    bank_status: Option<Result<bool, Result<i64, u32>>>,
 }
 const BLOB: &CStr = c"pumpdump.ledger.v1";
 struct StoryHost<'a> {
@@ -200,6 +201,7 @@ unsafe extern "C" fn vise_plugin_init(host: *const Host, info: *mut Info) -> i32
             generation: None,
             next_read: 0,
             next_bank: 0,
+            bank_status: None,
         });
         0
     })
