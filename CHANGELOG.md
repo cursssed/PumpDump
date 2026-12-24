@@ -1,5 +1,13 @@
 # Pump & Dump changelog
 
+## [0.7.2](https://github.com/cursssed/PumpDump/releases/tag/v0.7.2)
+
+### Fixed
+
+- Fixed SOL purchases failing with "BuckMe unavailable" when the combined bank balance exceeds $999,999,999.
+- BuckMe balances above the limit can now be spent, while the $999,999,999 per-transaction limit and withdrawal restrictions remain in place.
+- Improved BuckMe error logging to include the reason for balance read failures without exposing the player's balance.
+
 ## [0.7.1](https://github.com/cursssed/PumpDump/releases/tag/v0.7.1)
 
 - Expanded Stocks from 10 to 25 companies. SOL is now available through Wallet only. Existing SOL positions remain sellable.
