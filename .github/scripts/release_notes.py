@@ -17,7 +17,7 @@ def run(*args, stdin=None):
 def release_range(head, tag):
     # Only consider tags reachable from this release.
     previous = run("git", "describe", "--tags", "--abbrev=0", "--always",
-                   "--match=v[0-9]*", f"--exclude={tag}", head)
+                   "--match=v[0-9]*", "--exclude=*-*", f"--exclude={tag}", head)
     if not previous.startswith("v"):
         previous = None
     commits = run("git", "rev-list", "--topo-order",

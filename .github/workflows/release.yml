@@ -44,6 +44,10 @@ jobs:
           set -euo pipefail
           python -X utf8 .github/scripts/release_notes.py HEAD "$GITHUB_REF_NAME" build/release-notes.md
           cat build/release-notes.md >> "$GITHUB_STEP_SUMMARY"
-          gh release create "$GITHUB_REF_NAME" --verify-tag \
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            flags=(--prerelease --latest=false)
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}" \
             --title "Pump & Dump $GITHUB_REF_NAME" --notes-file build/release-notes.md \
             build/PumpDump.asi build/PumpDump.asi.sha256
