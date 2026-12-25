@@ -32,8 +32,29 @@ impl<F: Fn(u64, &[u64]) -> Result<i64, u32>> Bank<F> {
     pub(super) fn read(&self) -> Result<i64, Result<i64, u32>> {
         match (self.0)(BALANCE, &[0]) {
             Ok(v) if (0..=MAX_TOTAL).contains(&v) => Ok(v),
+            // Issue #2: only a missing native permits fallback.
+            // VISE offers the total only if the game's sum function passes its
+            // byte check. The per-stack native is checked separately.
+            Err(NOT_FOUND) => self.buckets().map(|[a, b]| a + b).ok_or(Err(NOT_FOUND)),
             other => Err(other),
         }
+    }
+    /// Status of every read-only bank native, without any amounts.
+    pub(super) fn probe(&self) -> String {
+        let status = |hash, args: &[u64]| match (self.0)(hash, args) {
+            Ok(v) if (0..=if hash == BALANCE { MAX_TOTAL } else { MAX_BANK }).contains(&v) => {
+                "ok".to_owned()
+            }
+            Ok(_) => "invalid".to_owned(),
+            Err(code) => format!("err{code}"),
+        };
+        format!(
+            "total={} room={} stack0={} stack1={}",
+            status(BALANCE, &[0]),
+            status(ROOM, &[]),
+            status(CASH, &[PATHS[0], 0]),
+            status(CASH, &[PATHS[1], 0]),
+        )
     }
     pub(super) fn balance(&self) -> Option<i64> {
         self.read().ok()
@@ -64,7 +85,7 @@ impl<F: Fn(u64, &[u64]) -> Result<i64, u32>> Bank<F> {
             Ok(taken) if taken == amount => Some(before - amount),
             Err(NOT_FOUND) => self.debit_bank_buckets(before, amount),
             other => {
-                diag!("bank.debit declined result={other:?}");
+                diag!("bank.debit declined code={:?}", other.err());
                 None
             }
         }

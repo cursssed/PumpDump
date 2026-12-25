@@ -1,5 +1,10 @@
 # Pump & Dump changelog
 
+## 0.7.3 (unreleased)
+
+- Read both BuckMe accounts when VISE reports that the combined balance function is missing. Require both reads to succeed before allowing a purchase.
+- Record bank availability, Wallet refusals and phone input state for [issue #2](https://github.com/cursssed/PumpDump/issues/2). Host messages are classified locally without copying their text.
+
 ## [0.7.2](https://github.com/cursssed/PumpDump/releases/tag/v0.7.2)
 
 ### Fixed

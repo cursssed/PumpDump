@@ -7,6 +7,7 @@ mod controller;
 mod handset;
 pub(crate) mod icon;
 mod phone;
+mod report;
 pub(crate) mod story;
 #[cfg(test)]
 mod tests;
@@ -103,6 +104,7 @@ struct Plugin {
     next_read: u64,
     next_bank: u64,
     bank_status: Option<Result<bool, Result<i64, u32>>>,
+    report: report::Report,
 }
 const BLOB: &CStr = c"pumpdump.ledger.v1";
 struct StoryHost<'a> {
@@ -202,6 +204,7 @@ unsafe extern "C" fn vise_plugin_init(host: *const Host, info: *mut Info) -> i32
             next_read: 0,
             next_bank: 0,
             bank_status: None,
+            report: Default::default(),
         });
         0
     })
@@ -212,6 +215,7 @@ unsafe extern "C" fn vise_plugin_shutdown(host: *const Host) {
     let _ = std::panic::catch_unwind(|| {
         let state = PLUGIN.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(plugin) = state {
+            diag!("plugin.shutdown");
             if host as usize == plugin.host {
                 if let Some(unregister) = (*host).unregister {
                     unregister((*host).ctx, plugin.handle);

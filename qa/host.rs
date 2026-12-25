@@ -137,7 +137,12 @@ unsafe extern "C" fn invoke(_: usize, h: u64, call: *mut u64) -> i32 {
         // VISE returns the amount credited, but the new balance on debit.
         0x5649534542414E4B => {
             BANK_READS.fetch_add(1, SeqCst);
-            BANK.load(SeqCst) as u64
+            // Exercise the normal total first, then simulate issue #2.
+            if FRAME.load(SeqCst) < 30 {
+                *out = BANK.load(SeqCst) as u64;
+                return 0;
+            }
+            return 6;
         }
         0x56495345424B524D => 999_999_999 - BANK.load(SeqCst) as u64,
         0x56495345424B4352 => {
@@ -146,13 +151,17 @@ unsafe extern "C" fn invoke(_: usize, h: u64, call: *mut u64) -> i32 {
             credit as u64
         }
         0x5649534543415331 => {
+            assert_eq!(*args.add(1), 0, "diagnostics must never write cash");
+            if *args == 0x3CC9BCDC {
+                // A failed second read on reopen must block transfers.
+                if FRAME.load(SeqCst) >= 340 {
+                    return 7;
+                }
+                *out = 400;
+                return 0;
+            }
             assert_eq!(*args, 0x545AA73A);
-            let before = BANK.load(SeqCst);
-            let after = before
-                .checked_add_signed(*args.add(1) as isize)
-                .unwrap_or(before);
-            BANK.store(after, SeqCst);
-            after as u64
+            600
         }
         0x6471F11FF69D8A77 => 1,
         0x562E4C2A72A20A2F => 2,
@@ -174,6 +183,38 @@ unsafe extern "C" fn invoke(_: usize, h: u64, call: *mut u64) -> i32 {
     };
     0
 }
+#[repr(C)]
+struct Message {
+    data: *const u8,
+    len: usize,
+}
+unsafe extern "C" fn read_log(
+    _: usize,
+    after: u64,
+    emit: unsafe extern "C" fn(usize, u64, u32, Message),
+    user: usize,
+    last: *mut u64,
+) -> u32 {
+    if after == 0 {
+        let msg = b"VISE::_ADD_CASH ready /home/secret-player/ 123456789";
+        emit(
+            user,
+            1,
+            1,
+            Message {
+                data: msg.as_ptr(),
+                len: msg.len(),
+            },
+        );
+    }
+    *last = 1;
+    0
+}
+unsafe extern "C" fn menu_open(_: usize, out: *mut i32) -> u32 {
+    *out = 0;
+    0
+}
+
 fn main() {
     unsafe {
         let path = std::env::args().nth(1).unwrap();
@@ -207,19 +248,21 @@ fn main() {
             transmute(GetProcAddress(dll, b"vise_plugin_init\0".as_ptr()));
         let stop: unsafe extern "C" fn(*const usize) =
             transmute(GetProcAddress(dll, b"vise_plugin_shutdown\0".as_ptr()));
-        let mut host = [0usize; 9];
-        host[0] = 72 | (1 << 32) | (10 << 48);
+        let mut host = [0usize; 30];
+        host[0] = 240 | (1 << 32) | (10 << 48);
         host[3] = reg as *const () as usize;
         host[4] = unreg as *const () as usize;
         host[8] = invoke as *const () as usize;
+        host[11] = menu_open as *const () as usize;
+        host[29] = read_log as *const () as usize;
         let mut info = [0usize; 7];
         assert_eq!(init(host.as_ptr(), info.as_mut_ptr()), 0);
         let tick: unsafe extern "C" fn(usize, f64) = transmute(TICK.load(SeqCst));
-        for i in 0..390 {
+        for i in 0..490 {
             FRAME.store(i, SeqCst);
-            // Lose GameUI during the second visit with the phone still open.
-            if i == 325 || i == 330 {
-                ui[1] = usize::from(i == 330);
+            // Reproduce an incomplete read on the second visit, then lose GameUI.
+            if i == 425 || i == 430 {
+                ui[1] = usize::from(i == 430);
                 set(ui.as_ptr());
             }
             tick(0, 0.016);
@@ -240,6 +283,14 @@ fn main() {
         let log = dir.join("PumpDump/PumpDump.log");
         let text = std::fs::read_to_string(log).unwrap();
         assert!(text.contains("session.start") && text.contains("paint.summary"));
+        assert!(text.contains("bank.probe total=ok room=ok stack0=ok stack1=ok"));
+        assert!(text.contains("bank.read ok over_limit=false"));
+        assert!(text.contains("bank.probe total=err6 room=ok stack0=ok stack1=ok"));
+        assert!(text.contains("bank.read unavailable code=6"));
+        assert!(text.contains("stack1=err7"));
+        assert_eq!(text.matches("vise.log> cash_ready").count(), 1);
+        assert!(!text.contains("secret-player") && !text.contains("123456789"));
+        assert!(text.contains("vise_menu=Some(false)") && text.contains("plugin.shutdown"));
         println!(
             "PASS {path}: tile, {} uploads, {} draws, reopen, GameUI recovery, stock screen restored, log mode checked",
             UPLOADS.load(SeqCst),

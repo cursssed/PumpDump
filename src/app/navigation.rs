@@ -146,10 +146,16 @@ impl App {
             }
         } else if self.available() {
             if !self.fresh() {
+                diag!("wallet.refused reason=rate buy_sol={}", self.deposit);
                 self.say("SOL/USD unavailable");
                 return;
             }
             let Some((usd, sol)) = self.exchange_quote() else {
+                diag!(
+                    "wallet.refused reason=quote bank_read={} buy_sol={}",
+                    self.bank.is_some(),
+                    self.deposit
+                );
                 self.say(if self.bank.is_none() {
                     "BuckMe unavailable"
                 } else {
@@ -168,7 +174,13 @@ impl App {
             let mut next = self.wallet.clone();
             next.sol += if self.deposit { sol } else { -sol };
             self.receipt = None;
-            if self.publish(next, Some((bank, delta))) {
+            if !self.publish(next, Some((bank, delta))) {
+                diag!(
+                    "wallet.refused reason=transfer buy_sol={} locked={}",
+                    self.deposit,
+                    self.locked
+                );
+            } else {
                 self.bank = Some(bank + delta);
                 if self.deposit {
                     self.say("SOL received")
@@ -177,6 +189,12 @@ impl App {
                     self.say("BuckMe transfer complete")
                 }
             }
+        } else {
+            diag!(
+                "wallet.refused reason={} buy_sol={}",
+                if self.locked { "locked" } else { "pending" },
+                self.deposit
+            );
         }
     }
 }

@@ -172,3 +172,56 @@ fn unreadable_balance_keeps_the_native_result() {
         assert_eq!(bank.balance(), None);
     }
 }
+
+#[test]
+fn missing_total_native_falls_back_to_the_stacks() {
+    let state = Cell::new([600, 400]);
+    let bank = Bank(|hash, args: &[u64]| match hash {
+        BALANCE | DEBIT => Err(NOT_FOUND),
+        CASH => {
+            let i = PATHS.iter().position(|&id| id == args[0]).unwrap();
+            let mut values = state.get();
+            values[i] += args[1] as i64;
+            state.set(values);
+            Ok(values[i])
+        }
+        _ => panic!("unexpected native"),
+    });
+    assert_eq!(bank.balance(), Some(1000));
+    assert_eq!(bank.transfer(1000, -900), Some(100));
+    assert_eq!(state.get().iter().sum::<i64>(), 100);
+}
+
+#[test]
+fn one_unreadable_stack_is_not_counted_as_empty() {
+    let bank = Bank(|hash, args: &[u64]| match hash {
+        BALANCE => Err(NOT_FOUND),
+        _ if args[0] == PATHS[0] => Ok(500),
+        _ => Ok(-1),
+    });
+    assert_eq!(bank.read(), Err(Err(NOT_FOUND)));
+}
+
+#[test]
+fn fallback_never_spends_from_an_incomplete_or_changed_balance() {
+    for second in [Err(6), Err(7), Ok(-1), Ok(MAX_BANK + 1), Ok(399)] {
+        let bank = Bank(|hash, args: &[u64]| match hash {
+            BALANCE => Err(NOT_FOUND),
+            CASH if args[1] == 0 && args[0] == PATHS[0] => Ok(600),
+            CASH if args[1] == 0 && args[0] == PATHS[1] => second,
+            _ => panic!("unexpected write"),
+        });
+        assert_eq!(bank.transfer(1000, -100), None);
+    }
+}
+
+#[test]
+fn invalid_total_does_not_trigger_a_fallback() {
+    for value in [Err(7), Err(8), Ok(-1), Ok(MAX_TOTAL + 1)] {
+        let bank = Bank(|hash, _: &[u64]| {
+            assert_eq!(hash, BALANCE);
+            value
+        });
+        assert_eq!(bank.balance(), None);
+    }
+}

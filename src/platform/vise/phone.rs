@@ -26,6 +26,7 @@ impl Plugin {
         if current != self.generation {
             self.generation = current;
             self.next_bank = 0;
+            self.bank_status = None;
             let _ = self.runtime.tx.send(Command::Story(
                 current.map(|g| (g, bytes[..len as usize].to_vec())),
             ));
@@ -49,17 +50,22 @@ impl Plugin {
             let read = host.bank().map_or(Err(Err(0)), |bank| bank.read());
             // Log transitions only, without the player's balance.
             let status = Some(read.map(|total| total > story::MAX_BANK));
-            if self.bank_status != status {
+            if !self.running || self.bank_status != status {
                 self.bank_status = status;
                 match read {
                     Ok(total) => diag!("bank.read ok over_limit={}", total > story::MAX_BANK),
-                    Err(result) => diag!("bank.read unavailable result={result:?}"),
+                    Err(Err(code)) => diag!("bank.read unavailable code={code}"),
+                    Err(Ok(_)) => diag!("bank.read unavailable invalid_total"),
+                }
+                if let Some(bank) = host.bank() {
+                    diag!("bank.probe {}", bank.probe());
                 }
             }
             let _ = self.runtime.tx.send(Command::Bank(read.ok()));
         }
     }
     pub(super) unsafe fn close(&mut self, ui: Option<&Ui>) {
+        self.report.closing(now());
         self.running = false;
         self.closing = true;
         let _ = self.runtime.tx.send(Command::Close);
@@ -78,6 +84,7 @@ impl Plugin {
     }
     pub(super) unsafe fn tick(&mut self, ui: &Ui) {
         let host = self.host as *const c_void;
+        self.report.tick(host, now(), self.running, self.closing);
         if self.tile == 0 {
             self.story(ui, false);
             if now() < self.retry {
@@ -112,6 +119,7 @@ impl Plugin {
             self.story(ui, false);
             if self.handset.close(host) {
                 diag!("phone.close complete");
+                self.report.host_events(host);
                 self.closing = false;
                 for id in &mut self.frames {
                     if *id != 0 && ui.release.unwrap()(ui.ctx, *id) == 0 {
@@ -130,6 +138,7 @@ impl Plugin {
         let mut open = 0;
         if ui.open.unwrap()(ui.ctx, &mut open) != 0 || open == 0 {
             if self.running {
+                diag!("phone.close reason=phone_dismissed");
                 self.close(Some(ui))
             }
             return;
@@ -152,6 +161,7 @@ impl Plugin {
         }
         if !self.running {
             self.input = Input::default();
+            self.report.opened(host);
             self.running = true;
             self.opened = now();
             self.current = 0;
@@ -198,6 +208,7 @@ impl Plugin {
         let output = self.runtime.slot.lock().unwrap().take();
         match output {
             Some(Output::Exit) => {
+                diag!("phone.close reason=app_exit");
                 self.close(Some(ui));
                 return;
             }
@@ -223,6 +234,7 @@ impl Plugin {
                 .handset
                 .draw(host, key, NAMES[self.current].to_str().unwrap())
         {
+            diag!("phone.close reason=draw no_frame={}", key == 0);
             self.close(Some(ui));
         }
     }
